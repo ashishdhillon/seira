@@ -826,6 +826,16 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     };
   }
 
+  /** As update-runner.sh --install when systemd fails once: both copies first, then systemd, then the runner's status. */
+  function setupFailsOnce(box: ReturnType<typeof installer>) {
+    const flag = "$SEIRA_SBIN_DIR.failed-once";
+    const runner = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\n${box.places}`
+      + `if [ ! -e "${flag}" ]; then : > "${flag}"; echo 'systemd did not switch on seira-update.path' >&2; exit 1; fi\n`
+      + `printf 'layout=installer\\ndir=%s\\nset-up=yes\\n' "$3" > "$SEIRA_UPDATE_STATE_DIR/status/runner"\n`;
+    writeFileSync(join(box.source, "deploy", "update-runner.sh"), runner);
+    return { runner, status: join(box.runnerState, "status", "runner"), failed: `The Update server button could not take them (see ${join(box.deploy, ".update", "update.log")}). To try again: cd ${box.deploy} && sudo ./update.sh` };
+  }
+
   it("takes update.sh and update-runner.sh of the new version, and has the button take them too", () => {
     const box = installer({ button: true, root: true });
     const done = box.run();
@@ -886,20 +896,11 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
   });
 
   it("when the button's setup fails after it placed both copies, says so, and a later run on the same version sets it up", () => {
-    const flag = "$SEIRA_SBIN_DIR.failed-once";
     const box = installer({ button: true, root: true });
-    const status = join(box.runnerState, "status", "runner");
-    // As update-runner.sh --install: both copies first, then systemd, then the runner's status.
-    const runner = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\n${box.places}`
-      + `if [ ! -e "${flag}" ]; then : > "${flag}"; echo 'systemd did not switch on seira-update.path' >&2; exit 1; fi\n`
-      + `printf 'layout=installer\\ndir=%s\\nset-up=yes\\n' "$3" > "$SEIRA_UPDATE_STATE_DIR/status/runner"\n`;
-    writeFileSync(join(box.source, "deploy", "update-runner.sh"), runner);
+    const { runner, status, failed } = setupFailsOnce(box);
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
-    expect(done.said.slice(-2)).toEqual([
-      NOW,
-      `The Update server button could not take them (see ${join(box.deploy, ".update", "update.log")}). To try again: cd ${box.deploy} && sudo ./update.sh`,
-    ]);
+    expect(done.said.slice(-2)).toEqual([NOW, failed]);
     expect(box.own("update.sh")).toBe(box.files["update.sh"]);
     expect(box.own("update-runner.sh")).toBe(runner);
     expect(box.button()).toEqual({ "update.sh": box.files["update.sh"], "update-runner.sh": runner });
@@ -911,7 +912,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
 
     const again = box.run();
     expect(again.status, again.stdout + again.stderr).toBe(0);
-    expect(again.said).toEqual([...AGAIN, BUTTON]);
+    expect(again.said).toEqual([BUTTON, ...AGAIN]);
     expect(box.installs()).toHaveLength(2);
     expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nset-up=yes\n`);
     expect(box.due()).toBeNull();
@@ -921,6 +922,30 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     const third = box.run();
     expect(third.said).toEqual(AGAIN);
     expect(box.installs()).toHaveLength(2);
+  });
+
+  it("sets the button up for the version that runs before it looks at the stable one, which may be older", () => {
+    const box = installer({ button: true, root: true });
+    const { runner, status, failed } = setupFailsOnce(box);
+    writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
+    const chosen = box.run(["--version", "0.1.151"]);
+    expect(chosen.status, chosen.stdout + chosen.stderr).toBe(0);
+    expect(chosen.said).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(chosen.said.slice(-2)).toEqual([NOW, failed]);
+    expect(box.due()).toBe("0.1.151\n");
+    const [copy] = box.copies();
+    const last = box.lastRecord();
+
+    const plain = box.run();
+    expect(plain.status, plain.stdout + plain.stderr).toBe(5);
+    expect(plain.said.slice(0, 2)).toEqual([BUTTON, "Downloading 0.1.150…"]);
+    expect(plain.said).toContain("This server runs 0.1.151, which is newer than 0.1.150. An older version may not read what a newer one wrote.");
+    expect(box.button()).toEqual({ "update.sh": box.files["update.sh"], "update-runner.sh": runner });
+    expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nset-up=yes\n`);
+    expect(box.due()).toBeNull();
+    expect(box.copies()).toEqual([copy]);
+    expect(box.lastRecord()).toBe(last);
+    expect(box.state().containers.seira.image).toBe(NEW.id);
   });
 
   it("finishes on the next run when it is stopped between the two files, without another copy of the data", () => {
@@ -950,7 +975,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
 
       const again = box.run();
       expect(again.status, again.stdout + again.stderr).toBe(0);
-      expect(again.said, signal).toEqual([...AGAIN, NOW, BUTTON]);
+      expect(again.said, signal).toEqual([NOW, BUTTON, ...AGAIN]);
       expect(box.own("update-runner.sh")).toBe(box.files["update-runner.sh"]);
       expect(box.button()).toEqual(box.files);
       expect(box.due()).toBeNull();

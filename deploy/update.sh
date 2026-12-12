@@ -727,10 +727,10 @@ button_agrees() {
 
 # SECURITY: root runs both files later. They come only from the tag of the release that now runs, as the installer's
 # do, and each replaces the old file whole, by a rename, or not at all.
-take_scripts() {
+take_scripts() { # the release that runs
   local due source name button=no changed=no
   due=$(head -n 1 "$REFRESH" 2>/dev/null) || return 0
-  [ -n "$due" ] && [ "$due" = "$J_version" ] || return 0
+  [ -n "$due" ] && [ "$due" = "$1" ] || return 0
   if grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then button=yes; fi
   # Only root can give the button its copies.
   if [ "$button" = yes ] && [ "$(id -u)" != 0 ]; then return 0; fi
@@ -765,12 +765,12 @@ take_scripts() {
   rm -f "$REFRESH"
 }
 # Once for each release in a run. An interruption leaves the release in $REFRESH for the next run.
-REFRESHING=no REFRESH_TRIED=""
-refresh_scripts() {
-  [ -f "$REFRESH" ] && [ "$REFRESH_TRIED" != "$J_version" ] || return 0
-  REFRESHING=yes
-  take_scripts
-  REFRESHING=no REFRESH_TRIED=$J_version
+REFRESHING="" REFRESH_TRIED=""
+refresh_scripts() { # the release that runs
+  [ -n "$1" ] && [ -f "$REFRESH" ] && [ "$REFRESH_TRIED" != "$1" ] || return 0
+  REFRESHING=$1
+  take_scripts "$1"
+  REFRESHING="" REFRESH_TRIED=$1
 }
 
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
@@ -825,7 +825,7 @@ earlier_update() {
   if [ "$J_phase" != rollback ] && [ "$MODE" != rollback ] && WAIT_S=$wait wait_healthy "$J_target_id" "$J_version" && wait_whole; then
     say "The last update was interrupted after the new version had started, and it is healthy."
     finish
-    refresh_scripts
+    refresh_scripts "$J_version"
     return 0
   fi
   if [ "$J_phase" = rollback ]; then
@@ -885,9 +885,9 @@ interrupted() {
   trap '' INT TERM
   say ""
   say "Interrupted."
-  if [ "$REFRESHING" = yes ]; then
+  if [ -n "$REFRESHING" ]; then
     rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
-    say "The server runs $J_version. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of $J_version."
+    say "The server runs $REFRESHING. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of $REFRESHING."
     exit 0
   fi
   if [ "$THIS_RUN" = yes ]; then recover signal; else say "Nothing was changed."; fi
@@ -1019,6 +1019,8 @@ if [ "$BY_RUNNER" = 1 ]; then
   RUNNING_VERSION=$J_previous_version
 fi
 is_version "$RUNNING_VERSION" || RUNNING_VERSION=$J_previous_version
+# Work an earlier update left for the release whose image runs: before the next version is chosen, which may be older.
+[ "$MODE" = update ] && [ "$J_running" = yes ] && refresh_scripts "$J_previous_version"
 
 resolve_target
 # Why the version asked for may not replace the one running without --allow-older, or nothing.
@@ -1077,7 +1079,6 @@ esac
 if [ "$J_target_id" = "$J_previous_id" ]; then
   abandon
   say "This server already runs $(new_name). Nothing to do."
-  refresh_scripts
   exit 0
 fi
 if [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then
@@ -1153,4 +1154,4 @@ if ! wait_healthy "$J_target_id" "$J_version" || ! wait_whole; then
   fi
 fi
 finish
-refresh_scripts
+refresh_scripts "$J_version"
