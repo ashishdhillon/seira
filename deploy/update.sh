@@ -688,9 +688,14 @@ doctor_repaired() {
   compose up -d --no-build --force-recreate >>"$LOG" 2>&1
 }
 
+# The journal stays until both records are saved, so the next run keeps this update again and the way back stays open.
 finish() {
-  due_scripts
-  cp "$JOURNAL" "$LAST.tmp" && mv "$LAST.tmp" "$LAST"
+  if ! due_scripts || ! { cp "$JOURNAL" "$LAST.tmp" && mv "$LAST.tmp" "$LAST"; }; then
+    rm -f "$REFRESH.tmp" "$LAST.tmp"
+    say "$(new_name) runs and is healthy, but $STATE could not be written, so the update is not marked as done. Is the disk full?"
+    say "The next ./update.sh marks it as done. Until then, ./update.sh --rollback can still put back the data from the $STORE volume $J_backup."
+    return 1
+  fi
   rm -f "$JOURNAL"
   say "Updated from $(old_name) to $(new_name)."
   if old_repository_layout; then
@@ -755,7 +760,7 @@ take_scripts() { # the release that runs
   [ "$changed" = no ] || say "update.sh and update-runner.sh are now those of $due."
   # update-runner.sh --install places both copies before it sets up systemd: only its exit says that it finished.
   if [ "$button" = yes ]; then
-    if sh "$DIR/update-runner.sh" --install --dir "$DIR" --no-restart >>"$LOG" 2>&1 && button_agrees; then
+    if sh "$DIR/update-runner.sh" --install --keep-settings --dir "$DIR" --no-restart >>"$LOG" 2>&1 && button_agrees; then
       say "The Update server button runs them too."
     else
       say "The Update server button could not take them (see $LOG). To try again: cd $DIR && sudo ./update.sh"
@@ -824,7 +829,7 @@ earlier_update() {
   [ "$WAIT_S" -lt 60 ] 2>/dev/null && wait=$WAIT_S
   if [ "$J_phase" != rollback ] && [ "$MODE" != rollback ] && WAIT_S=$wait wait_healthy "$J_target_id" "$J_version" && wait_whole; then
     say "The last update was interrupted after the new version had started, and it is healthy."
-    finish
+    finish || exit 4
     refresh_scripts "$J_version"
     return 0
   fi
@@ -1153,5 +1158,4 @@ if ! wait_healthy "$J_target_id" "$J_version" || ! wait_whole; then
     roll_back "The update to $(new_name) did not work: $first_why." 1
   fi
 fi
-finish
-refresh_scripts "$J_version"
+if finish; then refresh_scripts "$J_version"; fi

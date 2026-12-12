@@ -59,6 +59,7 @@ MODE=run
 USER_IDS=""
 RESTART=yes
 TRUST_OWNER=no
+KEEP_SETTINGS=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --install) MODE=install ;;
@@ -67,6 +68,7 @@ while [ $# -gt 0 ]; do
     --user) [ $# -ge 2 ] || fail "--user needs UID:GID."; USER_IDS=$2; shift ;;
     --no-restart) RESTART=no ;;
     --trust-folder-owner) TRUST_OWNER=yes ;;
+    --keep-settings) KEEP_SETTINGS=yes ;;
     -h | --help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "Unknown option: $1" ;;
   esac
@@ -438,8 +440,21 @@ check_owner() {
   esac
 }
 
+setting() { # name, then the unit that keeps it, or nothing for root's environment now
+  if [ -n "$2" ]; then
+    sed -n 's/^Environment=//p' "$2" | tr ' "' '\n\n' | sed -n "s/^$1=//p" | head -n 1
+  else
+    printenv "$1" || true
+  fi
+}
+
 install_button() {
   need_root --install
+  saved=""
+  if [ "$KEEP_SETTINGS" = yes ]; then
+    if [ "$(state_value trust dir)" = "$DIR" ]; then TRUST_OWNER=yes; fi
+    if [ -f "$SYSTEMD_DIR/$UNIT.service" ]; then saved="$SYSTEMD_DIR/$UNIT.service"; fi
+  fi
   if ! command -v systemctl >/dev/null 2>&1 || [ ! -d "$SYSTEMD_DIR" ]; then
     fail "This server has no systemd, so the app cannot update it. Update it here instead: cd $DIR && sudo ./update.sh"
   fi
@@ -463,10 +478,10 @@ install_button() {
   # Root's own copies: a checkout's folder is its owner's, so what root runs never comes from it at the time of a run.
   place "$UPDATER" 755 <"$DIR/update.sh"
   place "$SBIN_DIR/$RUNNER" 755 <"$0"
-  # Root's own settings at the time of the install, never anything the server writes.
+  # Root's own settings, never anything the server writes.
   extra=""
   for name in SEIRA_STABLE_URL SEIRA_NEWEST_URL SEIRA_UPDATE_SOURCE SEIRA_UPDATE_WAIT_S SEIRA_RUNNER_GAP_S SEIRA_RUNNER_QUIET_S SEIRA_RUNNER_IDLE_S; do
-    value=$(printenv "$name" || true)
+    value=$(setting "$name" "$saved")
     case "$value" in '' | *[!A-Za-z0-9:/._-]*) ;; *) extra="$extra $name=$value" ;; esac
   done
   place "$SYSTEMD_DIR/$UNIT.path" 644 <<UNIT

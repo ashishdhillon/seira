@@ -795,7 +795,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     writeFileSync(join(box.deploy, ".env"), "SEIRA_ACCESS=tunnel\n");
     writeFileSync(join(box.deploy, "compose.yaml"), TUNNEL);
     const installed = join(box.root, "runner-args");
-    const places = 'mkdir -p "$SEIRA_UPDATE_STATE_DIR" "$SEIRA_SBIN_DIR" && cp "$3/update.sh" "$SEIRA_UPDATE_STATE_DIR/update.sh" && cp "$0" "$SEIRA_SBIN_DIR/seira-update-runner"\n';
+    const places = 'mkdir -p "$SEIRA_UPDATE_STATE_DIR" "$SEIRA_SBIN_DIR" && cp "$4/update.sh" "$SEIRA_UPDATE_STATE_DIR/update.sh" && cp "$0" "$SEIRA_SBIN_DIR/seira-update-runner"\n';
     const files: Record<string, string | null> = {
       "update.sh": options.update === undefined ? `${readFileSync(SCRIPT, "utf8")}# 0.1.151\n` : options.update,
       "update-runner.sh": options.runner === undefined ? `#!/bin/sh\nprintf '%s\\n' "$*" >> "${installed}"\n${places}` : options.runner,
@@ -831,7 +831,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     const flag = "$SEIRA_SBIN_DIR.failed-once";
     const runner = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\n${box.places}`
       + `if [ ! -e "${flag}" ]; then : > "${flag}"; echo 'systemd did not switch on seira-update.path' >&2; exit 1; fi\n`
-      + `printf 'layout=installer\\ndir=%s\\nset-up=yes\\n' "$3" > "$SEIRA_UPDATE_STATE_DIR/status/runner"\n`;
+      + `printf 'layout=installer\\ndir=%s\\nset-up=yes\\n' "$4" > "$SEIRA_UPDATE_STATE_DIR/status/runner"\n`;
     writeFileSync(join(box.source, "deploy", "update-runner.sh"), runner);
     return { runner, status: join(box.runnerState, "status", "runner"), failed: `The Update server button could not take them (see ${join(box.deploy, ".update", "update.log")}). To try again: cd ${box.deploy} && sudo ./update.sh` };
   }
@@ -847,7 +847,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
       expect((statSync(join(box.deploy, name)).mode & 0o777).toString(8), name).toBe("755");
     }
     expect(box.button()).toEqual(box.files);
-    expect(box.installs()).toEqual([`--install --dir ${box.deploy} --no-restart`]);
+    expect(box.installs()).toEqual([`--install --keep-settings --dir ${box.deploy} --no-restart`]);
     expect(box.leftovers()).toEqual([]);
     expect(box.due()).toBeNull();
   });
@@ -998,6 +998,76 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     expect(box.button()).toEqual(box.files);
     expect(box.installs()).toHaveLength(1);
     expect(box.due()).toBeNull();
+  });
+
+  it("keeps the button's settings and its trust in the folder's owner when it sets the button up from a shell without them", () => {
+    const box = installer({ runner: readFileSync(RUNNER, "utf8"), button: true, root: true });
+    chmodSync(box.deploy, 0o755);
+    // Root's tools for the real --install, where the folder's owner cannot run Docker and was trusted at the install.
+    const bin = join(box.root, "bin");
+    writeFileSync(join(bin, "id"), '#!/bin/sh\ncase "$1" in -u) echo 0 ;; -nG) echo staff ;; *) exec /usr/bin/id "$@" ;; esac\n');
+    writeFileSync(join(bin, "install"), '#!/bin/sh\nargs=""\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift ;; *) args="$args $1" ;; esac; shift; done\nexec /usr/bin/install $args\n');
+    writeFileSync(join(bin, "systemctl"), "#!/bin/sh\nexit 0\n");
+    for (const name of ["id", "install", "systemctl"]) chmodSync(join(bin, name), 0o755);
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    const saved = `Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=https://feed.example.test/stable.json SEIRA_RUNNER_GAP_S=600\n`;
+    writeFileSync(join(systemd, "seira-update.service"), `[Service]\nType=oneshot\n${saved}`);
+    writeFileSync(join(box.runnerState, "trust"), `dir=${box.deploy}\n`);
+
+    const done = box.run([], { env: { SEIRA_SYSTEMD_DIR: systemd } });
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.slice(-2)).toEqual([NOW, BUTTON]);
+    expect(readFileSync(join(systemd, "seira-update.service"), "utf8")).toContain(saved);
+    expect(readFileSync(join(box.runnerState, "trust"), "utf8")).toBe(`dir=${box.deploy}\n`);
+    expect(box.button()).toEqual(box.files);
+    expect(box.due()).toBeNull();
+  });
+
+  it("keeps the journal, and with it the way back, until it can mark the update as done", () => {
+    for (const how of ["write", "rename"] as const) {
+      const box = installer({ button: true, root: true });
+      const blocker = how === "write" ? join(box.deploy, ".update", "refresh.tmp") : join(box.root, "bin", "mv");
+      if (how === "write") {
+        mkdirSync(blocker, { recursive: true });
+      } else {
+        writeFileSync(blocker, '#!/bin/sh\ncase "$*" in *refresh.tmp*) exit 1 ;; esac\nexec /bin/mv "$@"\n');
+        chmodSync(blocker, 0o755);
+      }
+      const done = box.run();
+      expect(done.status, done.stdout + done.stderr).toBe(0);
+      const [copy] = box.copies();
+      expect(done.said.slice(-2), how).toEqual([
+        `0.1.151 runs and is healthy, but ${join(box.deploy, ".update")} could not be written, so the update is not marked as done. Is the disk full?`,
+        `The next ./update.sh marks it as done. Until then, ./update.sh --rollback can still put back the data from the Docker volume ${copy}.`,
+      ]);
+      expect(done.said).not.toContain("Updated from 0.1.150 to 0.1.151.");
+      expect(box.journal(), how).toBe(true);
+      expect(box.lastRecord(), how).toBeNull();
+      expect(box.due(), how).toBeNull();
+      expect(box.installs(), how).toEqual([]);
+      expect(box.state().containers.seira.image).toBe(NEW.id);
+      rmSync(blocker, { recursive: true });
+
+      if (how === "write") {
+        const next = box.run();
+        expect(next.status, next.stdout + next.stderr).toBe(0);
+        expect(next.said.slice(0, 2)).toEqual(["The last update was interrupted after the new version had started, and it is healthy.", "Updated from 0.1.150 to 0.1.151."]);
+        expect(next.said).toEqual(expect.arrayContaining([NOW, BUTTON]));
+        expect(next.said.slice(-2)).toEqual(AGAIN);
+        expect(box.journal()).toBe(false);
+        expect(box.lastRecord()).toContain(`backup=${copy}\n`);
+        expect(box.copies()).toEqual([copy]);
+        expect(box.button()).toEqual(box.files);
+        expect(box.due()).toBeNull();
+      } else {
+        const back = box.run(["--rollback", "--yes"]);
+        expect(back.status, back.stdout + back.stderr).toBe(0);
+        expect(back.said.at(-1)).toBe("Your server runs 0.1.150 again, with its data as it was before the update.");
+        expect(box.state().containers.seira.image).toBe(OLD.id);
+        expect(box.journal()).toBe(false);
+      }
+    }
   });
 
   it("leaves both files alone in a checkout, after a move to an older version, and where the button is but this is not root", () => {
