@@ -76,6 +76,7 @@ describe("SeiraAvatar on the shared clock", () => {
       run(1500);
       expect(mascotClock().pending()).toBe(0);
     } finally {
+      render([]);
       delete document.documentElement.dataset.reducedMotion;
     }
   });
