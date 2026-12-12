@@ -510,8 +510,14 @@ UNIT
   systemctl enable --now "$UNIT.path" >/dev/null 2>&1 || fail "systemd did not switch on $UNIT.path. See: systemctl status $UNIT.path"
   [ "$layout" = installer ] || write_override
   [ -f "$STATUS/last" ] || write_status last run=0 state=done result=updated at=0 ran=0
-  rm -f "$BLOCKED" "$IDLE" "$TRUST"
-  if [ "$TRUST_OWNER" = yes ]; then printf '%s\n' "dir=$DIR" | place "$TRUST" 600; fi
+  rm -f "$BLOCKED" "$IDLE"
+  if [ "$TRUST_OWNER" = yes ]; then
+    place "$TRUST" 600 <<TRUST
+dir=$DIR
+TRUST
+  else
+    rm -f "$TRUST"
+  fi
   write_runner "$layout"
   if [ "$RESTART" = yes ]; then
     say "Restarting the server so it sees the button's folders..."

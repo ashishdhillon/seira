@@ -42,7 +42,8 @@ PINNED="^ghcr\.io/seira-bot/seira@sha256:[0-9a-f]{64}$"
 STABLE_URL=${SEIRA_STABLE_URL:-https://raw.githubusercontent.com/seira-bot/seira/channels/stable.json}
 NEWEST_URL=${SEIRA_NEWEST_URL:-https://api.github.com/repos/seira-bot/seira/releases/latest}
 # Where an update in the installer's folder takes the update.sh and update-runner.sh of the version it installed: this
-# repository at that version's tag, unless this names another copy of the repository (https://… or file:///…).
+# repository at that version's tag, unless this, or else the button's own setting, names another copy of the repository
+# (https://… or file:///…).
 SCRIPTS_SOURCE=${SEIRA_UPDATE_SOURCE:-}
 SERVICE=${SEIRA_UPDATE_SERVICE:-seira}
 # A healthy server answers within seconds of starting; two minutes leaves room for a slow first start after an update,
@@ -57,8 +58,9 @@ BY_RUNNER=${SEIRA_UPDATE_BY_RUNNER:-}
 RUNNER_COPY="com.seira.by=runner"
 # The runner's own folder: a person's run here lets the button try again a version it gave up on (update-runner.sh).
 RUNNER_STATE=${SEIRA_UPDATE_STATE_DIR:-/var/lib/seira-update}
-# Where update-runner.sh --install places root's copy of itself, which the button runs.
+# Where update-runner.sh --install places root's copy of itself, which the button runs, and the unit with its settings.
 SBIN_DIR=${SEIRA_SBIN_DIR:-/usr/local/sbin}
+BUTTON_UNIT=${SEIRA_SYSTEMD_DIR:-/etc/systemd/system}/seira-update.service
 KEEP_TAG="seira-before-update:local"
 BACKUP_ROLE="com.seira.role=update-backup"
 # What earlier versions wrote on their copies: found and dropped like the current ones, never written.
@@ -729,9 +731,10 @@ due_scripts() {
 button_agrees() {
   cmp -s "$DIR/update.sh" "$RUNNER_STATE/update.sh" && cmp -s "$DIR/update-runner.sh" "$SBIN_DIR/seira-update-runner"
 }
+button_setting() { sed -n 's/^Environment=//p' "$BUTTON_UNIT" 2>/dev/null | tr ' "' '\n\n' | sed -n "s/^$1=//p" | head -n 1; }
 
 # SECURITY: root runs both files later. They come only from the tag of the release that now runs, as the installer's
-# do, and each replaces the old file whole, by a rename, or not at all.
+# do, or from the copy of the repository that root named, and each replaces the old file whole, by a rename, or not at all.
 take_scripts() { # the release that runs
   local due source name button=no changed=no
   due=$(head -n 1 "$REFRESH" 2>/dev/null) || return 0
@@ -739,11 +742,19 @@ take_scripts() { # the release that runs
   if grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then button=yes; fi
   # Only root can give the button its copies.
   if [ "$button" = yes ] && [ "$(id -u)" != 0 ]; then return 0; fi
-  source=${SCRIPTS_SOURCE:-https://raw.githubusercontent.com/seira-bot/seira/v$due}
+  source=$SCRIPTS_SOURCE
+  if [ -z "$source" ] && [ "$button" = yes ]; then source=$(button_setting SEIRA_UPDATE_SOURCE); fi
+  source=${source:-https://raw.githubusercontent.com/seira-bot/seira/v$due}
   if ! download "$source/deploy/update.sh" "$STATE/update.sh.new" || ! download "$source/deploy/update-runner.sh" "$STATE/update-runner.sh.new" ||
     ! bash -n "$STATE/update.sh.new" 2>/dev/null || ! sh -n "$STATE/update-runner.sh.new" 2>/dev/null; then
     rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
     say "update.sh and update-runner.sh stay as they were: those of $due could not be downloaded whole. The next ./update.sh tries again."
+    return 0
+  fi
+  # The runner of a release from before --keep-settings cannot set the button up again, and its update.sh cannot retry.
+  if ! grep -qF -- '--keep-settings)' "$STATE/update-runner.sh.new"; then
+    rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new" "$REFRESH"
+    say "update.sh and update-runner.sh stay as they are, because they are newer than those of $due."
     return 0
   fi
   for name in update.sh update-runner.sh; do

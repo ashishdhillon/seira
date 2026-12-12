@@ -75,19 +75,18 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
   }));
   writeFileSync(join(root, "stable.json"), stableRecord(next.version, next.refs[0]!));
   const state = () => JSON.parse(readFileSync(join(fake, "state.json"), "utf8"));
-  const run = (args: string[] = [], options: { input?: string; env?: Record<string, string>; umask?: string } = {}) => {
+  const run = (args: string[] = [], options: { input?: string; env?: Record<string, string>; unset?: string[]; umask?: string } = {}) => {
     const script = [join(deploy, "update.sh"), ...args];
     const command = options.umask ? ["-c", `umask ${options.umask}; exec bash "$0" "$@"`, ...script] : script;
-    const result = spawnSync("bash", command, {
-      encoding: "utf8", input: options.input ?? "", timeout: 60_000,
-      env: {
-        // sbin: sha256sum is /sbin/sha256sum on macOS.
-        PATH: `${join(root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: root, FAKE_DOCKER_DIR: fake,
-        SEIRA_STABLE_URL: `file://${join(root, "stable.json")}`, SEIRA_NEWEST_URL: `file://${join(root, "newest.json")}`,
-        SEIRA_UPDATE_SOURCE: `file://${source}`, SEIRA_UPDATE_STATE_DIR: runnerState, SEIRA_SBIN_DIR: join(root, "sbin"),
-        SEIRA_UPDATE_POLL_S: "0", SEIRA_UPDATE_WAIT_S: "120", SEIRA_UPDATE_ENGINE_WAIT_S: "1", ...wait, ...options.env,
-      },
-    });
+    const env: Record<string, string> = {
+      // sbin: sha256sum is /sbin/sha256sum on macOS.
+      PATH: `${join(root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: root, FAKE_DOCKER_DIR: fake,
+      SEIRA_STABLE_URL: `file://${join(root, "stable.json")}`, SEIRA_NEWEST_URL: `file://${join(root, "newest.json")}`,
+      SEIRA_UPDATE_SOURCE: `file://${source}`, SEIRA_UPDATE_STATE_DIR: runnerState, SEIRA_SBIN_DIR: join(root, "sbin"),
+      SEIRA_UPDATE_POLL_S: "0", SEIRA_UPDATE_WAIT_S: "120", SEIRA_UPDATE_ENGINE_WAIT_S: "1", ...wait, ...options.env,
+    };
+    for (const name of options.unset ?? []) delete env[name];
+    const result = spawnSync("bash", command, { encoding: "utf8", input: options.input ?? "", timeout: 60_000, env });
     return { ...result, said: result.stdout.trim().split("\n") };
   };
   const calls = () => (existsSync(join(fake, "calls.log")) ? readFileSync(join(fake, "calls.log"), "utf8").trim().split("\n") : []);
@@ -788,14 +787,16 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
   const BUTTON = "The Update server button runs them too.";
 
   /** An install the installer made with --tunnel (no Caddy), whose 0.1.151 tag holds the scripts given (null: none).
-   * Its update-runner.sh, by default, notes each --install and places the button's copies as the real one does.
+   * Its update-runner.sh, by default, takes --keep-settings, notes each --install and places the button's copies as the
+   * real one does.
    * `root` makes `id -u` say 0 (true) or 1000 (false). `current`: the folder has the 0.1.151 scripts already. */
   function installer(options: { update?: string | null; runner?: string | null; button?: boolean; root?: boolean; current?: boolean; state?: Record<string, unknown> } = {}) {
     const box = install({}, { containers: { seira: { id: "seira-1", image: OLD.id, status: "running", restarts: 0 } }, ...options.state });
     writeFileSync(join(box.deploy, ".env"), "SEIRA_ACCESS=tunnel\n");
     writeFileSync(join(box.deploy, "compose.yaml"), TUNNEL);
     const installed = join(box.root, "runner-args");
-    const places = 'mkdir -p "$SEIRA_UPDATE_STATE_DIR" "$SEIRA_SBIN_DIR" && cp "$4/update.sh" "$SEIRA_UPDATE_STATE_DIR/update.sh" && cp "$0" "$SEIRA_SBIN_DIR/seira-update-runner"\n';
+    const places = 'case "$2" in --keep-settings) ;; *) echo "Unknown option: $2" >&2; exit 1 ;; esac\n'
+      + 'mkdir -p "$SEIRA_UPDATE_STATE_DIR" "$SEIRA_SBIN_DIR" && cp "$4/update.sh" "$SEIRA_UPDATE_STATE_DIR/update.sh" && cp "$0" "$SEIRA_SBIN_DIR/seira-update-runner"\n';
     const files: Record<string, string | null> = {
       "update.sh": options.update === undefined ? `${readFileSync(SCRIPT, "utf8")}# 0.1.151\n` : options.update,
       "update-runner.sh": options.runner === undefined ? `#!/bin/sh\nprintf '%s\\n' "$*" >> "${installed}"\n${places}` : options.runner,
@@ -826,6 +827,9 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     };
   }
 
+  const notTaken = (box: ReturnType<typeof installer>) =>
+    `The Update server button could not take them (see ${join(box.deploy, ".update", "update.log")}). To try again: cd ${box.deploy} && sudo ./update.sh`;
+
   /** As update-runner.sh --install when systemd fails once: both copies first, then systemd, then the runner's status. */
   function setupFailsOnce(box: ReturnType<typeof installer>) {
     const flag = "$SEIRA_SBIN_DIR.failed-once";
@@ -833,7 +837,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
       + `if [ ! -e "${flag}" ]; then : > "${flag}"; echo 'systemd did not switch on seira-update.path' >&2; exit 1; fi\n`
       + `printf 'layout=installer\\ndir=%s\\nset-up=yes\\n' "$4" > "$SEIRA_UPDATE_STATE_DIR/status/runner"\n`;
     writeFileSync(join(box.source, "deploy", "update-runner.sh"), runner);
-    return { runner, status: join(box.runnerState, "status", "runner"), failed: `The Update server button could not take them (see ${join(box.deploy, ".update", "update.log")}). To try again: cd ${box.deploy} && sudo ./update.sh` };
+    return { runner, status: join(box.runnerState, "status", "runner"), failed: notTaken(box) };
   }
 
   it("takes update.sh and update-runner.sh of the new version, and has the button take them too", () => {
@@ -1013,15 +1017,72 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     mkdirSync(systemd);
     const saved = `Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=https://feed.example.test/stable.json SEIRA_RUNNER_GAP_S=600\n`;
     writeFileSync(join(systemd, "seira-update.service"), `[Service]\nType=oneshot\n${saved}`);
-    writeFileSync(join(box.runnerState, "trust"), `dir=${box.deploy}\n`);
+    const trust = join(box.runnerState, "trust");
+    writeFileSync(trust, `dir=${box.deploy}\n`);
+    // The new trust cannot replace the old one, so this setup stops at its end.
+    writeFileSync(join(bin, "mv"), '#!/bin/sh\nfor last; do :; done\ncase "$last" in */trust) exit 1 ;; esac\nexec /bin/mv "$@"\n');
+    chmodSync(join(bin, "mv"), 0o755);
+    const env = { SEIRA_SYSTEMD_DIR: systemd };
 
-    const done = box.run([], { env: { SEIRA_SYSTEMD_DIR: systemd } });
+    const stopped = box.run([], { env });
+    expect(stopped.status, stopped.stdout + stopped.stderr).toBe(0);
+    expect(stopped.said.slice(-2)).toEqual([NOW, notTaken(box)]);
+    expect(readFileSync(trust, "utf8")).toBe(`dir=${box.deploy}\n`);
+    expect(box.due()).toBe("0.1.151\n");
+    rmSync(join(bin, "mv"));
+
+    const done = box.run([], { env });
     expect(done.status, done.stdout + done.stderr).toBe(0);
-    expect(done.said.slice(-2)).toEqual([NOW, BUTTON]);
+    expect(done.said).toEqual([BUTTON, ...AGAIN]);
     expect(readFileSync(join(systemd, "seira-update.service"), "utf8")).toContain(saved);
-    expect(readFileSync(join(box.runnerState, "trust"), "utf8")).toBe(`dir=${box.deploy}\n`);
+    expect(readFileSync(trust, "utf8")).toBe(`dir=${box.deploy}\n`);
     expect(box.button()).toEqual(box.files);
     expect(box.due()).toBeNull();
+  });
+
+  it("takes the two files from the copy of the repository saved for the button when the shell names none", () => {
+    const box = installer({ button: true, root: true });
+    const { failed } = setupFailsOnce(box);
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    writeFileSync(join(systemd, "seira-update.service"), `[Service]\nType=oneshot\nEnvironment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_UPDATE_SOURCE=file://${box.source}\n`);
+    // Nothing but the saved copy answers here.
+    writeFileSync(join(box.root, "bin", "curl"), '#!/bin/sh\ncase "$*" in *file://*) exec /usr/bin/curl "$@" ;; esac\nexit 6\n');
+    chmodSync(join(box.root, "bin", "curl"), 0o755);
+    const env = { SEIRA_SYSTEMD_DIR: systemd };
+    const first = box.run([], { env });
+    expect(first.status, first.stdout + first.stderr).toBe(0);
+    expect(first.said.slice(-2)).toEqual([NOW, failed]);
+
+    const retry = box.run([], { env, unset: ["SEIRA_UPDATE_SOURCE"] });
+    expect(retry.status, retry.stdout + retry.stderr).toBe(0);
+    expect(retry.said).toEqual([BUTTON, ...AGAIN]);
+    expect(box.installs()).toHaveLength(2);
+    expect(box.due()).toBeNull();
+  });
+
+  it("keeps the newer update.sh and update-runner.sh, and the button's copies, when the new version's runner is older", () => {
+    for (const button of [true, false]) {
+      const box = installer({ button, root: true });
+      writeFileSync(join(box.source, "deploy", "update-runner.sh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(box.root, "runner-args")}"\necho "Unknown option: $2" >&2\nexit 1\n`);
+      const working = { "update.sh": readFileSync(SCRIPT, "utf8"), "update-runner.sh": readFileSync(RUNNER, "utf8") };
+      if (button) {
+        mkdirSync(join(box.root, "sbin"));
+        mkdirSync(box.runnerState, { recursive: true });
+        writeFileSync(join(box.runnerState, "update.sh"), working["update.sh"]);
+        writeFileSync(join(box.root, "sbin", "seira-update-runner"), working["update-runner.sh"]);
+      }
+      const done = box.run();
+      expect(done.status, done.stdout + done.stderr).toBe(0);
+      expect(done.said).toContain("Updated from 0.1.150 to 0.1.151.");
+      expect(done.said.at(-1), String(button)).toBe("update.sh and update-runner.sh stay as they are, because they are newer than those of 0.1.151.");
+      expect(box.own("update.sh")).toBe(working["update.sh"]);
+      expect(box.own("update-runner.sh")).toBe(working["update-runner.sh"]);
+      if (button) expect(box.button()).toEqual(working);
+      expect(box.installs()).toEqual([]);
+      expect(box.leftovers()).toEqual([]);
+      expect(box.due()).toBeNull();
+    }
   });
 
   it("keeps the journal, and with it the way back, until it can mark the update as done", () => {

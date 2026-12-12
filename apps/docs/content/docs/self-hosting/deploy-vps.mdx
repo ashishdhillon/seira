@@ -444,11 +444,11 @@ of the version that runs (`X.Y.Z`), then install the button again:
 ```sh
 cd /opt/seira
 V=X.Y.Z
-sudo curl -fsSLo update.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update.sh
-sudo curl -fsSLo update-runner.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update-runner.sh
-sudo chmod 755 update.sh.new update-runner.sh.new
-sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh
-sudo ./update-runner.sh --install
+sudo curl -fsSLo update.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update.sh &&
+  sudo curl -fsSLo update-runner.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update-runner.sh &&
+  sudo chmod 755 update.sh.new update-runner.sh.new &&
+  sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh &&
+  sudo ./update-runner.sh --install
 ```
 
 In a
