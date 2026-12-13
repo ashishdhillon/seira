@@ -387,6 +387,31 @@ describe("thread trash routes", () => {
     expect(res.body.threads[1]).toMatchObject({ kind: "bot", ownerId: bot.id, purgeAt: 1000 + THREAD_TRASH_MS });
   });
 
+  it("keeps the removal fields of an interrupted removal off the Trash list, for a bot thread and a room thread", async () => {
+    const { store, bot, doomed } = setup();
+    const other = store.createBot({}, { seedMessages: false });
+    const group = store.createGroup("Room", [bot.id, other.id])!;
+    const roomTask = store.createGroupTask(group.id, "Half", false)!;
+    store.trashGroupTasks(group.id, [roomTask.threadId], 3000);
+    for (const task of [store.trashedTaskByThread(bot.id, doomed.threadId)!, store.group(group.id)!.tasks!.find((t) => t.threadId === roomTask.threadId)!]) {
+      task.purgingAt = 5;
+      task.purgeUploads = ["a.png"];
+    }
+    const full = createThreadTrashRoutes({
+      store, visibleFor: () => ({ bot: () => true, group: () => true, thread: () => true }) as never, cloudThreadRefusal: () => null,
+      publicBot: (record) => ({ id: record.id }) as never, wireTask: (task) => toWireTask(task, selection()),
+      groupState: (record) => ({ id: record.id }) as never,
+    }) as (ctx: never) => Promise<unknown>;
+    const res = await call(full, "GET", "/api/trash");
+    const rows = res.body.threads as Array<{ kind: string; task: Record<string, unknown> }>;
+    expect(rows.map((row) => row.kind).sort()).toEqual(["bot", "room"]);
+    for (const row of rows) {
+      expect(row.task).not.toHaveProperty("purgingAt");
+      expect(row.task).not.toHaveProperty("purgeUploads");
+    }
+    expect(JSON.stringify(res.body)).not.toContain("a.png");
+  });
+
   it("restores and then permanently removes", async () => {
     const { store, bot, doomed, handler } = setup();
     const restored = await call(handler, "POST", `/api/bots/${bot.id}/tasks/${doomed.threadId}/restore`);

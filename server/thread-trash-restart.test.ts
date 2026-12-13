@@ -12,7 +12,7 @@ const selection = (): ModelSelection => ({ instanceId: "claude", model: "default
 const DAY = 24 * 60 * 60 * 1000;
 const UPLOAD = "00000001-0000-4000-8000-000000000000.png";
 
-function wireLeftovers(store: Store): void {
+function wireLeftovers(store: Store, over: Partial<Parameters<typeof createDeleteLeftovers>[0]> = {}): void {
   createDeleteLeftovers({
     dataDir: DATA_DIR,
     store,
@@ -22,6 +22,7 @@ function wireLeftovers(store: Store): void {
     engineFolders: () => ({ claude: [], codex: [], pi: [] }),
     layers: { journalFile: (layer) => join(DATA_DIR, "memory-journal", `${layer}.ndjson`), forget: () => {} },
     defer: (flush) => flush(),
+    ...over,
   });
 }
 
@@ -71,5 +72,71 @@ describe("a removal that a restart stops", () => {
     wireLeftovers(fresh);
     expect(createThreadTrash({ store: fresh, now: () => start + 32 * DAY }).sweep()).toBe(1);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it("removes the uploads before purge returns, even when the deferred clean-up never runs", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const task = store.createTask(bot.id, "Held")!;
+    store.appendMessage(task.threadId, { role: "user", kind: "text", text: `![photo](/api/attachments/${UPLOAD})` });
+    const file = join(DATA_DIR, "attachments", UPLOAD);
+    mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+    writeFileSync(file, "x");
+    wireLeftovers(store, { defer: () => {} });
+    store.trashTasks(bot.id, [task.threadId], 1_000_000);
+    expect(store.purgeTrashedThread({ kind: "bot", id: bot.id }, task.threadId, 1_000_000 + 31 * DAY)).toBe(true);
+    expect(existsSync(file)).toBe(false);
+
+    const fresh = new Store(selection);
+    wireLeftovers(fresh, { defer: () => {} });
+    expect(fresh.trashedTaskByThread(bot.id, task.threadId)).toBeUndefined();
+    expect(createThreadTrash({ store: fresh, now: () => 1_000_000 + 32 * DAY }).sweep()).toBe(0);
+  });
+
+  it("keeps the record of a bot thread while an upload stays, and the next sweep finishes it", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const task = store.createTask(bot.id, "Stuck")!;
+    store.appendMessage(task.threadId, { role: "user", kind: "text", text: `![photo](/api/attachments/${UPLOAD})` });
+    const file = join(DATA_DIR, "attachments", UPLOAD);
+    mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+    writeFileSync(file, "x");
+    let failures = 1;
+    wireLeftovers(store, { defer: () => {}, deleteAttachment: (name) => { if (failures-- > 0) throw new Error("busy"); rmSync(join(DATA_DIR, "attachments", name)); } });
+    const start = 1_000_000;
+    store.trashTasks(bot.id, [task.threadId], start);
+    const sweeper = createThreadTrash({ store, now: () => start + 31 * DAY, log: vi.fn() });
+    expect(sweeper.sweep()).toBe(0);
+    expect(existsSync(file)).toBe(true);
+    const left = store.trashedTaskByThread(bot.id, task.threadId);
+    expect(left?.purgingAt).toBeDefined();
+    expect(left?.purgeUploads).toEqual([UPLOAD]);
+    expect(new Store(selection).trashedTaskByThread(bot.id, task.threadId)?.purgeUploads).toEqual([UPLOAD]);
+    expect(sweeper.sweep()).toBe(1);
+    expect(existsSync(file)).toBe(false);
+    expect(store.trashedTaskByThread(bot.id, task.threadId)).toBeUndefined();
+  });
+
+  it("does the same for a channel thread", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const other = store.createBot({}, { seedMessages: false });
+    const group = store.createGroup("Room", [bot.id, other.id])!;
+    const task = store.createGroupTask(group.id, "Stuck", false)!;
+    store.appendMessage(task.threadId, { role: "user", kind: "text", text: `![photo](/api/attachments/${UPLOAD})` });
+    const file = join(DATA_DIR, "attachments", UPLOAD);
+    mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+    writeFileSync(file, "x");
+    let failures = 1;
+    wireLeftovers(store, { defer: () => {}, deleteAttachment: (name) => { if (failures-- > 0) throw new Error("busy"); rmSync(join(DATA_DIR, "attachments", name)); } });
+    const start = 1_000_000;
+    store.trashGroupTasks(group.id, [task.threadId], start);
+    const sweeper = createThreadTrash({ store, now: () => start + 31 * DAY, log: vi.fn() });
+    expect(sweeper.sweep()).toBe(0);
+    expect(existsSync(file)).toBe(true);
+    expect(store.trashedThreads().some((row) => row.task.threadId === task.threadId)).toBe(true);
+    expect(sweeper.sweep()).toBe(1);
+    expect(existsSync(file)).toBe(false);
+    expect(store.trashedThreads().some((row) => row.task.threadId === task.threadId)).toBe(false);
   });
 });

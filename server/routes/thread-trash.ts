@@ -29,6 +29,11 @@ export interface ThreadTrashRouteDeps {
   groupState(group: GroupRecord, auth: RequestAuth): WireGroup;
 }
 
+function wireGroupTask(task: GroupTask): GroupTask {
+  const { purgingAt: _purgingAt, purgeUploads: _purgeUploads, ...wire } = task;
+  return wire;
+}
+
 const LIST = /^\/api\/trash$/;
 const ACTION = /^\/api\/(bots|groups)\/([\w-]+)\/tasks\/([\w-]+)\/(restore|permanent)$/;
 
@@ -53,7 +58,7 @@ export function createThreadTrashRoutes(deps: ThreadTrashRouteDeps): RouteHandle
         if (!record) continue;
         threads.push({
           kind: owner.kind === "bot" ? "bot" : "room", ownerId: owner.id, ownerName: record.name,
-          task: owner.kind === "bot" ? deps.wireTask(task as TaskRecord, (record as BotRecord).modelSelection) : task as GroupTask,
+          task: owner.kind === "bot" ? deps.wireTask(task as TaskRecord, (record as BotRecord).modelSelection) : wireGroupTask(task as GroupTask),
           purgeAt: purgeAtOf(task.trashedAt),
         });
       }

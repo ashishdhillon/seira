@@ -38,7 +38,7 @@ function fixture(over: Partial<DeleteLeftoversDeps> = {}) {
   const warnings: string[] = [];
   const forgotten: string[] = [];
   let listener: (change: { type: string; threadId?: string; botId?: string }) => void = () => {};
-  const store: DeleteLeftoversDeps["store"] = { get bots() { return bots; }, messagesFor: (threadId) => messages.get(threadId) ?? [], onChange: (added) => { listener = added; }, threadsGoing: () => {} };
+  const store: DeleteLeftoversDeps["store"] = { get bots() { return bots; }, messagesFor: (threadId) => messages.get(threadId) ?? [], onChange: (added) => { listener = added; }, threadsGoing: () => {}, removeThreadUploads: () => true };
   const leftovers = createDeleteLeftovers({
     dataDir,
     store,

@@ -53,6 +53,8 @@ export interface DeleteLeftoversDeps {
     onChange(listener: (change: Change) => void): unknown;
     /** Set here: the store calls it before it tries to delete these conversations. */
     threadsGoing: (threadIds: readonly string[]) => void;
+    /** Set here: removes uploads at once; false while one stays behind, so the caller keeps its record and retries. */
+    removeThreadUploads: (names: readonly string[]) => boolean;
   };
   /** Conversations whose messages still name this text (message-db.ts threadsReferencing). */
   threadsReferencing(fragment: string): readonly string[];
@@ -256,20 +258,27 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
     }).join("\n");
   }
 
-  function removeAttachments(names: ReadonlySet<string>): void {
-    if (!names.size) return;
+  /** True when every name is gone, absent, or rightly kept; false when a read or a delete failed. */
+  function removeUploads(names: ReadonlySet<string>): boolean {
+    if (!names.size) return true;
     const kept = deps.keptAttachments();
-    if (!kept) return warn("delete leftovers: uploads stayed behind: what still uses them cannot be read right now");
+    if (!kept) { warn("delete leftovers: uploads stayed behind: what still uses them cannot be read right now"); return false; }
     const pictures = memberPictures();
+    let complete = true;
     for (const name of names) {
       const path = join(attachments, name);
       if (name.includes("..") || basename(name) !== name || kept.has(name) || pictures.includes(name) || !plainlyUnder(dataDir, path)) continue;
       attempt(`the upload ${name}`, () => {
-        if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || deps.threadsReferencing(name).length) return;
-        deps.deleteAttachment(name);
+        try {
+          if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || deps.threadsReferencing(name).length) return;
+          deps.deleteAttachment(name);
+        } catch (error) { complete = false; throw error; }
       });
     }
+    return complete;
   }
+
+  function removeAttachments(names: ReadonlySet<string>): void { removeUploads(names); }
 
   function removeSessions(sessions: ReadonlySet<string>): void {
     if (!sessions.size) return;
@@ -323,6 +332,9 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
 
   deps.store.threadsGoing = (threadIds) => {
     for (const threadId of new Set(threadIds)) attempt(`leftovers of ${threadId}`, () => note(threadId));
+  };
+  deps.store.removeThreadUploads = (names) => {
+    try { return removeUploads(new Set(names)); } catch { return false; }
   };
   deps.store.onChange((change) => {
     if (change.type === "thread.deleted" && change.threadId && ID.test(change.threadId)) {
