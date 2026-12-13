@@ -33,7 +33,7 @@ export function InterfaceModePicker({ labelledBy, label, onChange = setInterface
               onChange(next);
               (event.currentTarget.parentElement?.querySelector(`[data-settings-mode="${next}"]`) as HTMLElement | null)?.focus();
             }}
-            className={cn("h-7 cursor-pointer whitespace-nowrap rounded-full px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+            className={cn("h-7 min-w-0 flex-1 cursor-pointer truncate whitespace-nowrap rounded-full px-2 text-center text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
               on ? "bg-composer text-ink shadow-[0_1px_2px_rgb(0_0_0/0.12)] ring-[0.5px] ring-ink/10" : "text-ink-secondary hover:text-ink")}>
             {t(label)}
           </button>

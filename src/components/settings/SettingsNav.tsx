@@ -249,9 +249,12 @@ export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, 
 function AdvancedModeFooter({ narrow, onChange }: { narrow: boolean; onChange: (mode: InterfaceMode) => void }) {
   return (
     <div data-settings-block="advanced-mode" title={t("settings.advancedMode.tooltip")}
-      className={cn("flex h-12 shrink-0 items-center justify-between gap-3 shadow-[inset_0_0.5px_0_var(--settings-edge)]", narrow ? "px-4" : "px-5")}>
+      className={cn(
+        "flex shrink-0 shadow-[inset_0_0.5px_0_var(--settings-edge)]",
+        narrow ? "h-12 items-center justify-between gap-3 px-4" : "flex-col items-stretch gap-1.5 px-3 py-2.5",
+      )}>
       <span id="settings-advanced-mode" className="text-[13px] leading-5 text-ink">{interfaceModeTitle()}</span>
-      <InterfaceModePicker labelledBy="settings-advanced-mode" onChange={onChange} />
+      <InterfaceModePicker labelledBy="settings-advanced-mode" onChange={onChange} className={narrow ? undefined : "w-full"} />
     </div>
   );
 }
