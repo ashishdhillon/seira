@@ -35,6 +35,7 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 
 import { t } from "@/lib/i18n";
 import { COMPACT_SQUARE } from "@/lib/compact-chip";
+import { COMPOSER_CHIP } from "./composer-simple";
 import { useAiSwitch } from "@/lib/ai-switch";
 import { usePickerPane } from "@/lib/model-picker-pane";
 import { useModelGroups } from "@/hooks/use-model-groups";
@@ -209,6 +210,7 @@ export function ModelPicker({
   threadId,
   className,
   contained = false,
+  chip = false,
   label,
   size = "md",
 }: {
@@ -216,6 +218,8 @@ export function ModelPicker({
   threadId?: string;
   className?: string;
   contained?: boolean;
+  /** Panel composer: the active model as a quiet chip in the composer bar. */
+  chip?: boolean;
   label?: ReactNode;
   size?: "sm" | "md";
 }) {
@@ -618,24 +622,27 @@ export function ModelPicker({
     title: `${summary}${poolChoice.title ? `\n${poolChoice.title}` : ""}${followLine}${attentionLine}${busyLine}`,
   };
 
+  const headerFloating = !contained && !chip;
   const trigger = advanced ? (
     <button
       {...triggerProps}
       className={cn(
-        "group flex items-center gap-1.5 rounded-full py-1 pl-2 pr-2.5 text-[13px] text-ink disabled:cursor-not-allowed",
-        contained
+        chip
+          ? cn(COMPOSER_CHIP, "group disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent")
+          : "group flex items-center gap-1.5 rounded-full py-1 pl-2 pr-2.5 text-[13px] text-ink disabled:cursor-not-allowed",
+        !chip && (contained
           ? "hover:bg-ink/[0.06] aria-expanded:bg-ink/[0.08] disabled:opacity-50 disabled:hover:bg-transparent"
-          : cn(ELEVATED_FLOAT, ELEVATED_HOVER, "disabled:text-ink-tertiary disabled:hover:bg-composer"),
-        !contained && active && !showActiveAccount && cn(COMPACT_SQUARE, USAGE_WARN_WIDENS),
+          : cn(ELEVATED_FLOAT, ELEVATED_HOVER, "disabled:text-ink-tertiary disabled:hover:bg-composer")),
+        headerFloating && active && !showActiveAccount && cn(COMPACT_SQUARE, USAGE_WARN_WIDENS),
       )}
     >
-      {active && (contained
+      {active && (contained || chip
         ? <InstanceProviderMark instance={active} size={14} subtle />
         : <span className="flex shrink-0 group-disabled:opacity-50"><InstanceProviderMark instance={active} size={14} subtle /></span>)}
-      {!contained && active && showActiveAccount && (
+      {headerFloating && active && showActiveAccount && (
         <span data-model-account-compact className="hidden max-w-20 truncate @max-4xl/chathead:inline">{engineDisplayName(active)}</span>
       )}
-      <span className={cn("flex min-w-0 items-center gap-1", !contained && active && "@max-4xl/chathead:hidden")}>
+      <span className={cn("flex min-w-0 items-center gap-1", headerFloating && active && "@max-4xl/chathead:hidden")}>
         {poolChoice.runs && <Layers data-ai-pool-mark size={12} aria-hidden="true" className="shrink-0 text-ink-secondary" />}
         <span className="max-w-[160px] truncate">
           {active && showActiveAccount && (
@@ -654,13 +661,13 @@ export function ModelPicker({
           </span>
         )}
       </span>
-      <UsageBars engine={selection.instanceId} compact={!contained} />
+      <UsageBars engine={selection.instanceId} compact={headerFloating} />
       <ChevronDown
         size={12}
         className={cn(
           "text-ink-tertiary transition-transform",
           open && "rotate-180",
-          !contained && active && "@max-4xl/chathead:hidden",
+          headerFloating && active && "@max-4xl/chathead:hidden",
         )}
       />
     </button>
@@ -1004,7 +1011,7 @@ export function ModelPicker({
       {menu && floating ? createPortal(menu, document.body) : menu}
       {!contained && changedBotModel && !open && ownModelThreads > 0 && (
         <div data-thread-models-notice role="status"
-          className="menu-surface absolute right-0 top-full z-30 mt-1 flex w-max max-w-[min(300px,calc(100vw-2rem))] items-center gap-2 py-1.5 pl-3 pr-1.5 text-[13px] leading-[18px]">
+          className={cn("menu-surface absolute z-30 flex w-max max-w-[min(300px,calc(100vw-2rem))] items-center gap-2 py-1.5 pl-3 pr-1.5 text-[13px] leading-[18px]", chip ? "bottom-full left-0 mb-1" : "right-0 top-full mt-1")}>
           <ThreadModelsLine bot={profile} />
           <button type="button" aria-label={t("common.close")} onClick={() => setChangedBotModel(false)}
             className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink">

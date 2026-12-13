@@ -1,5 +1,6 @@
 import { createContext, memo, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from "react";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { usePanelLayout } from "@/lib/panel-layout";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -820,6 +821,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   // An opened page fills the messages area, between the header and the message box, which stays usable.
   const [pagePane, setPagePane] = useState<HTMLDivElement | null>(null);
   const advanced = useAdvancedMode();
+  const panelLayout = usePanelLayout();
   const phone = useMediaQuery(PHONE_LAYOUT);
   const phoneMenu = phone && !remoteClient;
   const pillHead = !remoteClient, simpleHead = !advanced && pillHead;
@@ -827,6 +829,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   useEffect(() => setRenaming(false), [bot.threadId]);
   const renameBot = renameBotWith(bot, dispatch);
   const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess);
+  const modelInComposer = panelLayout && canWrite !== false;
 
   const computerStarting = computerStartLine(state.computerStart, bot.name); useScreensWhile(Boolean(computerStarting));
   const mascotMotion = state.mascotMotion;
@@ -1066,7 +1069,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               <ChevronRight size={14} aria-hidden="true" className="-ml-2.5 w-0 shrink-0 text-ink-secondary opacity-0 transition-[width,margin,opacity] duration-150 group-hover:ml-0 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:ml-0 group-focus-visible:w-3.5 group-focus-visible:opacity-100" />
             </button>
           )}
-          {!pillHead && <TaskPicker bot={bot} rename={{ active: renaming, onDone: () => setRenaming(false) }} />}{!phone && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} />}
+          {!pillHead && <TaskPicker bot={bot} rename={{ active: renaming, onDone: () => setRenaming(false) }} />}{!phone && !modelInComposer && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} />}
           {!phone && !pillHead && <ChatHeadRole bot={bot} />}<span role="status" className="sr-only" data-chathead-status>{bot.busy ? t("sidebar.preview.working") : ""}</span>{!pillHead && privateChat && <TeamPrivateHeader />}{!pillHead && ownHelper && <TeamOwnHelperHeader />}{!pillHead && sharedChat && team && <TeamSharedHeader team={team} onlyPeopleAdded={bot.onlyPeopleAdded} sharedWith={currentTask?.sharedWith?.name} />}
           {!simpleHead && !bot.busy && bot.waitingForTeammates && <span className="truncate text-[12px] text-ink-secondary" role="status">{t("chat.teammatesWorking")}</span>}
           {(advanced || remoteClient) && awayFromMainThread(profile, showThreads) && (
