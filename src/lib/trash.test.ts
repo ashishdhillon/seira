@@ -73,4 +73,15 @@ describe("the Undo toast", () => {
     getPowerToast()!.actions[0]!.run();
     await vi.waitFor(() => expect(getPowerToast()?.text).toBe("Couldn't undo. Restore it from the Trash."));
   });
+
+  it("restores the other threads when one restore fails, and says so", async () => {
+    const dispatch = vi.fn();
+    post.mockRejectedValueOnce(new Error("offline"));
+    post.mockResolvedValueOnce({ bot: { id: "atlas" }, task: {} });
+    offerTrashUndo({ kind: "bot", ownerId: "atlas" }, ["a", "b"], dispatch);
+    getPowerToast()!.actions[0]!.run();
+    await vi.waitFor(() => expect(getPowerToast()?.text).toBe("Couldn't undo. Restore it from the Trash."));
+    expect(post.mock.calls.map(([path]) => path)).toEqual(["/api/bots/atlas/tasks/a/restore", "/api/bots/atlas/tasks/b/restore"]);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
 });

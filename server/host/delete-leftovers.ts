@@ -16,6 +16,11 @@ import { namedUserHome } from "../env-path.ts";
 /** A file in attachments/, by its URL or by its path (as JSON escapes it) a sent document's tag carries. */
 const ATTACHMENT = /attachments(?:\/|\\)+([A-Za-z0-9][\w.-]{0,200})/g;
 const ID = /^[\w-]{1,128}$/;
+
+/** The upload names that serialized messages name. */
+export function uploadNamesIn(json: string): string[] {
+  return [...new Set([...json.matchAll(ATTACHMENT)].map((match) => match[1]!))];
+}
 const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const WHOLE_SESSION_ID = new RegExp(`^${SESSION_ID.source}$`, "i");
 const MAX_LOG_BYTES = 64 * 1024 * 1024;
@@ -41,7 +46,9 @@ type Change = { type: string; threadId?: string; botId?: string };
 export interface DeleteLeftoversDeps {
   dataDir: string;
   store: {
-    readonly bots: ReadonlyArray<{ id: string; threadId?: string; resumeCursors?: Cursors; tasks?: ReadonlyArray<{ threadId: string; resumeCursors?: Cursors }> }>;
+    readonly bots: ReadonlyArray<{ id: string; threadId?: string; resumeCursors?: Cursors; tasks?: ReadonlyArray<{ threadId: string; resumeCursors?: Cursors; purgeUploads?: readonly string[] }> }>;
+    /** Channels: a removal that a stop cut short keeps its upload names on the thread's record. */
+    readonly groups?: ReadonlyArray<{ tasks?: ReadonlyArray<{ threadId: string; purgeUploads?: readonly string[] }> }>;
     messagesFor(threadId: string): readonly unknown[];
     onChange(listener: (change: Change) => void): unknown;
     /** Set here: the store calls it before it tries to delete these conversations. */
@@ -225,10 +232,15 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
   function note(threadId: string): void {
     if (!ID.test(threadId)) return;
     const found: Noted = { attachments: new Set(), sessions: new Set() };
-    for (const match of JSON.stringify(deps.store.messagesFor(threadId)).matchAll(ATTACHMENT)) found.attachments.add(match[1]!);
+    for (const name of uploadNamesIn(JSON.stringify(deps.store.messagesFor(threadId)))) found.attachments.add(name);
+    for (const group of deps.store.groups ?? []) for (const task of group.tasks ?? []) if (task.threadId === threadId) for (const name of task.purgeUploads ?? []) found.attachments.add(name);
     for (const bot of deps.store.bots) {
       if (bot.threadId === threadId) for (const cursor of cursorsOf(bot.resumeCursors)) found.sessions.add(cursor);
-      for (const task of bot.tasks ?? []) if (task.threadId === threadId) for (const cursor of cursorsOf(task.resumeCursors)) found.sessions.add(cursor);
+      for (const task of bot.tasks ?? []) {
+        if (task.threadId !== threadId) continue;
+        for (const cursor of cursorsOf(task.resumeCursors)) found.sessions.add(cursor);
+        for (const name of task.purgeUploads ?? []) found.attachments.add(name);
+      }
     }
     for (const session of loggedSessions(dataDir, threadId)) found.sessions.add(session);
     noted.delete(threadId);

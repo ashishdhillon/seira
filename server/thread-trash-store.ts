@@ -3,6 +3,7 @@ import * as mdb from "./message-db.ts";
 import { buildTask } from "./task-record.ts";
 import { mirrorActiveGroupTask, refreshGroupUnread } from "./group-task-state.ts";
 import { nextOpenThread } from "../shared/wire.ts";
+import { uploadNamesIn } from "./host/delete-leftovers.ts";
 import { isLiveTask, isTrashed } from "./thread-trash.ts";
 
 export type TrashedThread = { owner: { kind: "bot" | "group"; id: string }; task: (TaskRecord | GroupTaskRecord) & { trashedAt: number } };
@@ -171,7 +172,7 @@ export class ThreadTrashStore {
     return group;
   }
 
-  /** The removal of a trashed thread, in steps that each repeat safely: the record keeps `purgingAt` until the last one, so a stop in between leaves a removal the next sweep finishes. */
+  /** The removal of a trashed thread, in steps that each repeat safely: the record keeps `purgingAt` and the names of the uploads its messages name until the last one, so a stop in between leaves a removal the next sweep finishes. */
   purge(owner: { kind: "bot" | "group"; id: string }, threadId: string, at: number): boolean {
     const { host } = this;
     const bot = owner.kind === "bot" ? host.bot(owner.id) : undefined;
@@ -179,9 +180,12 @@ export class ThreadTrashStore {
     const task = (bot ?? group)?.tasks?.find((t) => t.threadId === threadId && isTrashed(t));
     if (!task) return false;
     const commit = (action: string, change: () => void) => bot ? host.commitBot(bot, action, change) : host.commitGroup(group!, action, change);
-    if (task.purgingAt === undefined) commit("the thread removal", () => { task.purgingAt = at; });
     this.removing.add(threadId);
     try {
+      if (task.purgingAt === undefined) {
+        const uploads = uploadNamesIn(mdb.prepared("SELECT json FROM messages WHERE thread_id = ?").all(threadId).map((row) => String((row as { json: string }).json)).join("\n"));
+        commit("the thread removal", () => { task.purgingAt = at; if (uploads.length) task.purgeUploads = uploads; });
+      }
       host.threadsGoing([threadId]);
       mdb.deleteThreads([threadId]);
       host.deleteThreadRecord(threadId, true);

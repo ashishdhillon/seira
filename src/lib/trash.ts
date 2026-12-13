@@ -41,11 +41,11 @@ export const listTrashedThreads = async (): Promise<TrashedThread[]> => (await a
 export function offerTrashUndo(owner: TrashOwner, threadIds: readonly string[], dispatch: Patch): void {
   if (threadIds.length === 0) return;
   const undo = async () => {
-    try {
-      for (const threadId of threadIds) await restoreTrashedThread(owner, threadId, dispatch);
-    } catch {
-      showToast(t("task.trash.undoFailed"));
+    let failed = false;
+    for (const threadId of threadIds) {
+      try { await restoreTrashedThread(owner, threadId, dispatch); } catch { failed = true; }
     }
+    if (failed) showToast(t("task.trash.undoFailed"));
   };
   showToast(t("task.trash.moved"), { ttl: TRASH_UNDO_MS, actions: [{ label: t("common.undo"), quiet: true, run: () => void undo() }] });
 }
