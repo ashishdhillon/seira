@@ -173,6 +173,20 @@ describe("a client that sends a creation again after a lost answer", () => {
     expect(fx.store.bots).toHaveLength(before + 1);
   });
 
+  it("replays the same bot after a server crash and restart instead of making a second one", async () => {
+    const firstServer = fixture();
+    const before = firstServer.store.bots.length;
+    const first = await firstServer.send({ name: "Ada", retryKey: KEY });
+    expect(first.status).toBe(201);
+
+    // Simulate a server crash and restart with a fresh Store and route handler reading the same DATA_DIR.
+    const restartedServer = fixture();
+    const again = await restartedServer.send({ name: "Ada", retryKey: KEY });
+    expect(again.status).toBe(200);
+    expect(again.body.bot.id).toBe(first.body.bot.id);
+    expect(restartedServer.store.bots).toHaveLength(before + 1);
+  });
+
   it("makes one bot when the same key is sent again while the first request is still being made", async () => {
     const fx = fixture();
     const before = fx.store.bots.length;

@@ -21,6 +21,7 @@ import { writeMemoryFile, writeMemoryTopic } from "../workspace.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import { botLimitRefusal } from "../bot-limit.ts";
+import { findReplayedBot } from "./bot-create-retry.ts";
 import { fromPairedDevice } from "./paired-device.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { PublicError } from "../public-error.ts";
@@ -97,10 +98,8 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
   /** Who made a bot for which retry key, kept for a short while. The creator is part of the key, so a key replays only for
    * the one who sent it and never says whether anyone else's bot, key or id exists. */
   const retries = new Map<string, { botId: string; at: number }>();
-  const replayed = (retryScope: string | null): BotRecord | undefined => {
-    const entry = retryScope === null ? undefined : retries.get(retryScope);
-    return (entry && Date.now() - entry.at < RETRY_WINDOW_MS ? store.bot(entry.botId) : null) ?? undefined;
-  };
+  const replayed = (retryScope: string | null): BotRecord | undefined =>
+    findReplayedBot(retryScope, retries, store.bots, (id) => store.bot(id) ?? undefined, RETRY_WINDOW_MS);
   const created201 = (bot: BotRecord) => ({
     ...(deps.paused(bot.id) ? { paused: true } : {}),
     bot: { ...wireBot(bot), messages: store.messagesFor(bot.threadId), activeLeafId: store.activeLeaf(bot.threadId) },
@@ -247,14 +246,18 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       // A bot moved in from another computer keeps its own look; a new one fills what it names not from a fresh one.
       const look = kept.id ? undefined : freshLook(store.bots);
       const character = settings.mascotBody || settings.mascotAccessories?.length ? undefined : look;
+      const retryRecord = retryScope !== null ? { scope: retryScope, at: Date.now() } : undefined;
       const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
         toolScope: settings.toolScope ?? undefined, color: settings.color ?? look?.color, mascotBody: settings.mascotBody ?? character?.mascotBody,
         mascotAccessories: settings.mascotAccessories ?? character?.mascotAccessories,
         ...(deps.team && creator ? { createdBy: creator } : {}), ...(reportsTo ? { reportsTo } : {}),
-        ...(created?.ok ? { visibility: created.visibility } : {}) }, kept.id ? { ...kept, seedMessages: false } : {});
-      if (retryScope !== null) {
+        ...(created?.ok ? { visibility: created.visibility } : {}) }, {
+        ...(kept.id ? { ...kept, seedMessages: false } : {}),
+        ...(retryRecord ? { createRetry: retryRecord } : {}),
+      });
+      if (retryRecord !== undefined) {
         for (const [key, entry] of retries) if (Date.now() - entry.at >= RETRY_WINDOW_MS) retries.delete(key);
-        retries.set(retryScope, { botId: bot.id, at: Date.now() });
+        retries.set(retryRecord.scope, { botId: bot.id, at: retryRecord.at });
       }
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
