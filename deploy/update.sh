@@ -718,11 +718,16 @@ download() { # url file: 0 when the file came and is not empty
 }
 
 # A newer server may need a newer runner than the one the installer placed. A checkout's owner gets both with git pull.
-# A move to an older release keeps the newer scripts.
+# A move to an older release keeps the newer scripts, and the refresh still due for newer ones.
 due_scripts() {
-  local before=${RUNNING_VERSION:-$J_previous_version}
+  local before=${RUNNING_VERSION:-$J_previous_version} due
+  if [ -n "$UNIT" ] || [ ! -f compose.yaml ] || ! grep -qF "$INSTALLER_MARK" compose.yaml || ! is_version "$J_version"; then
+    rm -f "$REFRESH"
+    return 0
+  fi
+  due=$(head -n 1 "$REFRESH" 2>/dev/null)
+  if is_version "$due" && older_than "$J_version" "$due"; then return 0; fi
   rm -f "$REFRESH"
-  [ -z "$UNIT" ] && [ -f compose.yaml ] && grep -qF "$INSTALLER_MARK" compose.yaml && is_version "$J_version" || return 0
   if is_version "$before" && older_than "$J_version" "$before"; then return 0; fi
   printf '%s\n' "$J_version" >"$REFRESH.tmp" && mv "$REFRESH.tmp" "$REFRESH"
 }
@@ -781,13 +786,15 @@ take_scripts() { # the release that runs
   fi
   rm -f "$REFRESH"
 }
-# Once for each release in a run. An interruption leaves the release in $REFRESH for the next run.
-REFRESHING="" REFRESH_TRIED=""
+# Once for each release due in a run. An interruption leaves the release in $REFRESH for the next run.
+REFRESHING="" REFRESH_RUNS="" REFRESH_TRIED=""
 refresh_scripts() { # the release that runs
-  [ -n "$1" ] && [ -f "$REFRESH" ] && [ "$REFRESH_TRIED" != "$1" ] || return 0
-  REFRESHING=$1
+  local due
+  due=$(head -n 1 "$REFRESH" 2>/dev/null) || return 0
+  [ -n "$1" ] && [ -n "$due" ] && [ "$REFRESH_TRIED" != "$due" ] || return 0
+  REFRESHING=$due REFRESH_RUNS=$1
   take_scripts "$1"
-  REFRESHING="" REFRESH_TRIED=$1
+  REFRESHING="" REFRESH_TRIED=$due
 }
 
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
@@ -907,7 +914,7 @@ interrupted() {
   say "Interrupted."
   if [ -n "$REFRESHING" ]; then
     rm -f "$STATE/update.sh.new" "$STATE/update-runner.sh.new"
-    say "The server runs $REFRESHING. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of $REFRESHING."
+    say "The server runs $REFRESH_RUNS. The next ./update.sh gives this folder and the button the update.sh and update-runner.sh of $REFRESHING."
     exit 0
   fi
   if [ "$THIS_RUN" = yes ]; then recover signal; else say "Nothing was changed."; fi

@@ -1028,46 +1028,80 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     }
   });
 
-  it("gives the folder and the button one pair again when a rollback follows a refresh stopped between the two files", () => {
-    for (const reachable of [true, false]) {
-      const box = installer({ button: true, root: true });
-      const chmod = join(box.root, "bin", "chmod");
-      writeFileSync(chmod, `#!/bin/sh\ncase "$*" in *update-runner.sh.new*) kill -KILL "$(cat "$PWD/.update/lock/pid")" ;; esac\nexec /bin/chmod "$@"\n`);
-      chmodSync(chmod, 0o755);
-      expect(box.run().signal).toBe("SIGKILL");
-      rmSync(chmod);
-      expect(box.own("update.sh")).toBe(box.files["update.sh"]);
-      expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
-      expect(box.due()).toBe("0.1.151\n");
-      writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
-      const runner = join(box.source, "deploy", "update-runner.sh");
-      if (!reachable) renameSync(runner, `${runner}.away`);
+  const UNREACHABLE = "update.sh and update-runner.sh stay as they were: those of 0.1.151 could not be downloaded whole. The next ./update.sh tries again.";
+  const STILL_OLD = ["Downloading 0.1.150…", "This server already runs 0.1.150. Nothing to do."];
 
-      const back = box.run(["--rollback", "--yes"]);
-      expect(back.status, back.stdout + back.stderr).toBe(0);
-      expect(box.state().containers.seira.image).toBe(OLD.id);
-      const plain = () => {
+  /** An install whose refresh for 0.1.151 was killed between the two files, with the stable channel back on 0.1.150.
+   * `away` takes the source's update-runner.sh away until `back`. `plain` runs ./update.sh, which must leave 0.1.150. */
+  function stoppedBetween() {
+    const box = installer({ button: true, root: true });
+    const chmod = join(box.root, "bin", "chmod");
+    writeFileSync(chmod, `#!/bin/sh\ncase "$*" in *update-runner.sh.new*) kill -KILL "$(cat "$PWD/.update/lock/pid")" ;; esac\nexec /bin/chmod "$@"\n`);
+    chmodSync(chmod, 0o755);
+    expect(box.run().signal).toBe("SIGKILL");
+    rmSync(chmod);
+    expect(box.own("update.sh")).toBe(box.files["update.sh"]);
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(box.due()).toBe("0.1.151\n");
+    writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
+    const runner = join(box.source, "deploy", "update-runner.sh");
+    return {
+      box,
+      away: () => renameSync(runner, `${runner}.away`),
+      back: () => renameSync(`${runner}.away`, runner),
+      plain: () => {
         const done = box.run();
         expect(done.status, done.stdout + done.stderr).toBe(0);
         expect(box.state().containers.seira.image).toBe(OLD.id);
         return done.said;
-      };
-      const UNCHANGED = ["Downloading 0.1.150…", "This server already runs 0.1.150. Nothing to do."];
+      },
+      /** Both files and both of the button's copies are those of 0.1.151, and nothing is due. */
+      agreed: (label: string) => {
+        expect(box.own("update-runner.sh"), label).toBe(box.files["update-runner.sh"]);
+        expect(box.button(), label).toEqual(box.files);
+        expect(box.installs(), label).toHaveLength(1);
+        expect(box.due(), label).toBeNull();
+      },
+    };
+  }
+
+  it("gives the folder and the button one pair again when a rollback follows a refresh stopped between the two files", () => {
+    for (const reachable of [true, false]) {
+      const { box, away, back, plain, agreed } = stoppedBetween();
+      if (!reachable) away();
+
+      const rolled = box.run(["--rollback", "--yes"]);
+      expect(rolled.status, rolled.stdout + rolled.stderr).toBe(0);
+      expect(box.state().containers.seira.image).toBe(OLD.id);
       if (reachable) {
-        expect(back.said.slice(-3)).toEqual(["Your server runs 0.1.150 again, with its data as it was before the update.", NOW, BUTTON]);
+        expect(rolled.said.slice(-3)).toEqual(["Your server runs 0.1.150 again, with its data as it was before the update.", NOW, BUTTON]);
       } else {
-        expect(back.said.at(-1)).toBe("update.sh and update-runner.sh stay as they were: those of 0.1.151 could not be downloaded whole. The next ./update.sh tries again.");
+        expect(rolled.said.at(-1)).toBe(UNREACHABLE);
         expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
         expect(box.due()).toBe("0.1.151\n");
-        renameSync(`${runner}.away`, runner);
-        expect(plain()).toEqual([NOW, BUTTON, ...UNCHANGED]);
+        back();
+        expect(plain()).toEqual([NOW, BUTTON, ...STILL_OLD]);
       }
-      expect(box.own("update-runner.sh"), String(reachable)).toBe(box.files["update-runner.sh"]);
-      expect(box.button(), String(reachable)).toEqual(box.files);
-      expect(box.installs()).toHaveLength(1);
-      expect(box.due()).toBeNull();
-      expect(plain()).toEqual(UNCHANGED);
+      agreed(String(reachable));
+      expect(plain()).toEqual(STILL_OLD);
     }
+  });
+
+  it("keeps the newer release's refresh due through --allow-older, and finishes it while the older release runs", () => {
+    const { box, away, back, plain, agreed } = stoppedBetween();
+    away();
+    const older = box.run(["--allow-older"]);
+    expect(older.status, older.stdout + older.stderr).toBe(0);
+    expect(older.said).toContain("Updated from 0.1.151 to 0.1.150.");
+    expect(older.said.filter((line) => line === UNREACHABLE)).toHaveLength(1);
+    expect(box.state().containers.seira.image).toBe(OLD.id);
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(box.due()).toBe("0.1.151\n");
+
+    back();
+    expect(plain()).toEqual([NOW, BUTTON, ...STILL_OLD]);
+    agreed("after --allow-older");
+    expect(plain()).toEqual(STILL_OLD);
   });
 
   it("takes the new version's files when it keeps an update that was killed after the new version had started", () => {
