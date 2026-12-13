@@ -38,9 +38,10 @@ function fakeStore(rooms: string[] = []) {
   const rows = (threadId: string) => threads.get(threadId) ?? threads.set(threadId, []).get(threadId)!;
   let next = 1;
   const listeners = new Set<(change: StoreChange) => void>();
+  const trashed = new Set<string>();
   const store: AgentCardStore & { onChange(listener: (change: StoreChange) => void): () => void } = {
     groupByThread: (threadId) => (rooms.includes(threadId) ? { id: "room-1" } : undefined),
-    messagesFor: rows,
+    messagesFor: (threadId) => (trashed.has(threadId) ? [] : rows(threadId)),
     appendMessage: vi.fn((threadId: string, message: Omit<Message, "id" | "at">): Message => {
       const full: Message = { ...message, id: `m${next++}`, at: 1 };
       rows(threadId).push(full);
@@ -56,7 +57,7 @@ function fakeStore(rooms: string[] = []) {
     onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
   };
   const emit = (change: StoreChange) => { for (const listener of listeners) listener(change); };
-  return { store, rows, emit };
+  return { store, rows, emit, trashed };
 }
 
 function setup(rooms: string[] = [], maxBytes?: number) {
@@ -686,7 +687,7 @@ describe("a live folder page", () => {
     const folders = async () => ({ roots: [base], vmWorkspace: null });
     const show = (input: Record<string, unknown>) => apps.createAppCard({ bot: SCOUT, threadId: THREAD, input: { tool: "show_html", title: "Dash", ...input }, folders });
     const row = (id: string) => fake.rows(THREAD).find((message) => message.id === id)!;
-    return { apps, base, dash, live, show, row, rows: () => fake.rows(THREAD), patch: fake.store.patchMessage };
+    return { apps, base, dash, live, show, row, rows: () => fake.rows(THREAD), patch: fake.store.patchMessage, fake };
   }
 
   it("is marked live only when asked, and only for a page from a folder", async () => {
@@ -697,6 +698,22 @@ describe("a live folder page", () => {
     expect(row("m2").app).not.toHaveProperty("live");
     expect(await show({ html: PAGE, live: true })).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("live:") });
     expect(await show({ path: "dash", live: "yes" })).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("reloads again after its thread comes back from the Trash", async () => {
+    const { apps, dash, live, show, row, fake } = liveSetup();
+    await show({ path: "dash", live: true });
+    live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }]);
+    expect(await apps.refreshLive()).toBe(0);
+    fake.trashed.add(THREAD);
+    fake.emit({ type: "thread.trashed", threadId: THREAD });
+    expect(await apps.refreshLive()).toBe(0);
+    fake.trashed.delete(THREAD);
+    fake.emit({ type: "thread.restored", threadId: THREAD });
+    writeFileSync(join(dash, "data.csv"), "day,sales\n1,10\n2,25\n");
+    expect(await apps.refreshLive()).toBe(1);
+    expect(row("m1").app).toMatchObject({ live: true, rev: 1 });
+    expect(apps.docs.readFile(row("m1").app!.doc, "data.csv")?.toString()).toBe("day,sales\n1,10\n2,25\n");
   });
 
   it("reloads in place when a file in its folder changes, and not otherwise", async () => {

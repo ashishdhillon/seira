@@ -46,15 +46,17 @@ type Change = { type: string; threadId?: string; botId?: string };
 export interface DeleteLeftoversDeps {
   dataDir: string;
   store: {
-    readonly bots: ReadonlyArray<{ id: string; threadId?: string; resumeCursors?: Cursors; tasks?: ReadonlyArray<{ threadId: string; resumeCursors?: Cursors; purgeUploads?: readonly string[] }> }>;
+    readonly bots: ReadonlyArray<{ id: string; threadId?: string; resumeCursors?: Cursors; tasks?: ReadonlyArray<{ threadId: string; resumeCursors?: Cursors; purgeUploads?: readonly string[]; purgeSessions?: readonly string[] }> }>;
     /** Channels: a removal that a stop cut short keeps its upload names on the thread's record. */
-    readonly groups?: ReadonlyArray<{ tasks?: ReadonlyArray<{ threadId: string; purgeUploads?: readonly string[] }> }>;
+    readonly groups?: ReadonlyArray<{ tasks?: ReadonlyArray<{ threadId: string; purgeUploads?: readonly string[]; purgeSessions?: readonly string[] }> }>;
     messagesFor(threadId: string): readonly unknown[];
     onChange(listener: (change: Change) => void): unknown;
     /** Set here: the store calls it before it tries to delete these conversations. */
     threadsGoing: (threadIds: readonly string[]) => void;
-    /** Set here: removes uploads at once; false while one stays behind, so the caller keeps its record and retries. */
-    removeThreadUploads: (names: readonly string[]) => boolean;
+    /** Set here: the engine sessions a thread used, read before its records go. */
+    threadSessions: (threadId: string) => string[];
+    /** Set here: removes a thread's saved uploads and sessions and its box uploads at once; false while one stays behind, so the caller keeps its record and retries. */
+    removeThreadLeftovers: (threadId: string, saved: { uploads: readonly string[]; sessions: readonly string[] }) => boolean;
   };
   /** Conversations whose messages still name this text (message-db.ts threadsReferencing). */
   threadsReferencing(fragment: string): readonly string[];
@@ -224,28 +226,37 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
   const goneBots = new Set<string>();
   let scheduled = false;
 
-  const attempt = (what: string, run: () => void) => {
+  const attempt = (what: string, run: () => void): boolean => {
     try {
       run();
+      return true;
     } catch (error) {
       warn(`delete leftovers: ${what} stayed behind: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   };
 
-  function note(threadId: string): void {
-    if (!ID.test(threadId)) return;
-    const found: Noted = { attachments: new Set(), sessions: new Set() };
-    for (const name of uploadNamesIn(JSON.stringify(deps.store.messagesFor(threadId)))) found.attachments.add(name);
-    for (const group of deps.store.groups ?? []) for (const task of group.tasks ?? []) if (task.threadId === threadId) for (const name of task.purgeUploads ?? []) found.attachments.add(name);
+  function sessionsOf(threadId: string): Set<string> {
+    const found = new Set<string>();
     for (const bot of deps.store.bots) {
-      if (bot.threadId === threadId) for (const cursor of cursorsOf(bot.resumeCursors)) found.sessions.add(cursor);
+      if (bot.threadId === threadId) for (const cursor of cursorsOf(bot.resumeCursors)) found.add(cursor);
       for (const task of bot.tasks ?? []) {
         if (task.threadId !== threadId) continue;
-        for (const cursor of cursorsOf(task.resumeCursors)) found.sessions.add(cursor);
-        for (const name of task.purgeUploads ?? []) found.attachments.add(name);
+        for (const cursor of cursorsOf(task.resumeCursors)) found.add(cursor);
+        for (const session of task.purgeSessions ?? []) found.add(session);
       }
     }
-    for (const session of loggedSessions(dataDir, threadId)) found.sessions.add(session);
+    for (const group of deps.store.groups ?? []) for (const task of group.tasks ?? []) if (task.threadId === threadId) for (const session of task.purgeSessions ?? []) found.add(session);
+    for (const session of loggedSessions(dataDir, threadId)) found.add(session);
+    return found;
+  }
+
+  function note(threadId: string): void {
+    if (!ID.test(threadId)) return;
+    const found: Noted = { attachments: new Set(), sessions: sessionsOf(threadId) };
+    for (const name of uploadNamesIn(JSON.stringify(deps.store.messagesFor(threadId)))) found.attachments.add(name);
+    for (const group of deps.store.groups ?? []) for (const task of group.tasks ?? []) if (task.threadId === threadId) for (const name of task.purgeUploads ?? []) found.attachments.add(name);
+    for (const bot of deps.store.bots) for (const task of bot.tasks ?? []) if (task.threadId === threadId) for (const name of task.purgeUploads ?? []) found.attachments.add(name);
     noted.delete(threadId);
     noted.set(threadId, found);
     if (noted.size > MAX_NOTED) noted.delete(noted.keys().next().value!);
@@ -281,25 +292,29 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
 
   function removeAttachments(names: ReadonlySet<string>): void { removeUploads(names); }
 
-  function removeSessions(sessions: ReadonlySet<string>): void {
-    if (!sessions.size) return;
-    const resumed = new Set(deps.store.bots.flatMap((bot) => [...cursorsOf(bot.resumeCursors), ...(bot.tasks ?? []).flatMap((task) => cursorsOf(task.resumeCursors))]));
+  /** True when every session is gone or still resumed elsewhere; `going` is the thread whose own records do not keep its sessions. */
+  function removeSessions(sessions: ReadonlySet<string>, going?: string): boolean {
+    if (!sessions.size) return true;
+    const resumed = new Set(deps.store.bots.flatMap((bot) => [...(bot.threadId === going ? [] : cursorsOf(bot.resumeCursors)), ...(bot.tasks ?? []).flatMap((task) => (task.threadId === going ? [] : cursorsOf(task.resumeCursors)))]));
     const ended = [...sessions].filter((session) => !resumed.has(session));
     const ids = new Set(ended.filter((session) => WHOLE_SESSION_ID.test(session)).map((session) => session.toLowerCase()));
     const files = ended.filter((session) => isAbsolute(session));
-    if (!ids.size && !files.length) return;
+    if (!ids.size && !files.length) return true;
     const folders = deps.engineFolders();
+    let complete = true;
     const reached = (roots: readonly string[]) => roots.filter((root) => !relative(dataDir, resolve(root)).startsWith("..") ? plainlyUnder(dataDir, root) && realFolder(root) : true);
     if (ids.size) {
-      for (const root of reached(folders.claude)) attempt(`engine sessions in ${root}`, () => void removeClaudeSessions(root, ids));
-      for (const root of reached(folders.codex)) attempt(`engine sessions in ${root}`, () => void removeCodexSessions(root, ids));
+      for (const root of reached(folders.claude)) complete = attempt(`engine sessions in ${root}`, () => void removeClaudeSessions(root, ids)) && complete;
+      for (const root of reached(folders.codex)) complete = attempt(`engine sessions in ${root}`, () => void removeCodexSessions(root, ids)) && complete;
     }
-    for (const file of files) attempt(`the engine session ${file}`, () => void removePiSession(reached(folders.pi), file));
+    for (const file of files) complete = attempt(`the engine session ${file}`, () => void removePiSession(reached(folders.pi), file)) && complete;
+    return complete;
   }
 
-  function removeBoxUploads(threadId: string): void {
+  function removeBoxUploads(threadId: string): boolean {
+    if (!ID.test(threadId)) return true;
     const root = join(dataDir, "box-uploads");
-    for (const bot of entries(root)) removeUnder(dataDir, join(root, bot, threadId));
+    return attempt(`box uploads of ${threadId}`, () => { for (const bot of entries(root)) removeUnder(dataDir, join(root, bot, threadId)); });
   }
 
   function removeBot(botId: string): void {
@@ -321,7 +336,7 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
     goneBots.clear();
     attempt("uploads", () => removeAttachments(new Set([...threads.values()].flatMap((found) => [...found.attachments]))));
     attempt("engine sessions", () => removeSessions(new Set([...threads.values()].flatMap((found) => [...found.sessions]))));
-    for (const threadId of threads.keys()) attempt(`box uploads of ${threadId}`, () => removeBoxUploads(threadId));
+    for (const threadId of threads.keys()) removeBoxUploads(threadId);
     for (const botId of bots) removeBot(botId);
   }
 
@@ -334,9 +349,17 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
   deps.store.threadsGoing = (threadIds) => {
     for (const threadId of new Set(threadIds)) attempt(`leftovers of ${threadId}`, () => note(threadId));
   };
-  deps.store.removeThreadUploads = (names) => {
-    try { return removeUploads(new Set(names)); } catch { return false; }
+  deps.store.threadSessions = (threadId) => (ID.test(threadId) ? [...sessionsOf(threadId)] : []);
+  const finished = (what: string, step: () => boolean): boolean => {
+    let complete = false;
+    attempt(what, () => { complete = step(); });
+    return complete;
   };
+  deps.store.removeThreadLeftovers = (threadId, saved) => [
+    finished(`uploads of ${threadId}`, () => removeUploads(new Set(saved.uploads))),
+    finished(`engine sessions of ${threadId}`, () => removeSessions(new Set(saved.sessions), threadId)),
+    removeBoxUploads(threadId),
+  ].every(Boolean);
   deps.store.onChange((change) => {
     if (change.type === "thread.deleted" && change.threadId && ID.test(change.threadId)) {
       gone.set(change.threadId, noted.get(change.threadId) ?? { attachments: new Set(), sessions: new Set() });

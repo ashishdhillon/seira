@@ -20,8 +20,9 @@ export interface ThreadTrashHost {
   refreshBotActivity(bot: BotRecord): void;
   taskByThread(botId: string, threadId: string): TaskRecord | undefined;
   threadsGoing(threadIds: readonly string[]): void;
-  /** True when every named upload is gone or rightly kept; false when one stays and the removal must run again. */
-  removeThreadUploads(names: readonly string[]): boolean;
+  threadSessions(threadId: string): string[];
+  /** True when every saved upload and session and the thread's box uploads are gone or rightly kept; false when one stays and the removal must run again. */
+  removeThreadLeftovers(threadId: string, saved: { uploads: readonly string[]; sessions: readonly string[] }): boolean;
   deleteThreadRecord(threadId: string, dbAlreadyDeleted: boolean): void;
 }
 
@@ -145,6 +146,7 @@ export class ThreadTrashStore {
       host.refreshBotActivity(bot);
     });
     host.emit({ type: "bot", botId });
+    host.emit({ type: "thread.restored", threadId });
     return bot;
   }
 
@@ -178,10 +180,11 @@ export class ThreadTrashStore {
     if (!group || group.dm || !task) return null;
     host.commitGroup(group, "the thread restore", () => { delete task.trashedAt; refreshGroupUnread(group); });
     host.emit({ type: "group", groupId });
+    host.emit({ type: "thread.restored", threadId });
     return group;
   }
 
-  /** The removal of a trashed thread, in steps that each repeat safely: the record keeps `purgingAt` and the names of the uploads its messages name until those uploads are gone, so a stop or a failed clean-up leaves a removal the next sweep finishes. False when the thread is not in the Trash or its uploads stay. */
+  /** The removal of a trashed thread, in steps that each repeat safely: the record keeps `purgingAt` and the names of its uploads and engine sessions until those and its box uploads are gone, so a stop or a failed clean-up leaves a removal the next sweep finishes. False when the thread is not in the Trash or a file stays. */
   purge(owner: { kind: "bot" | "group"; id: string }, threadId: string, at: number): boolean {
     const { host } = this;
     const bot = owner.kind === "bot" ? host.bot(owner.id) : undefined;
@@ -193,12 +196,13 @@ export class ThreadTrashStore {
     try {
       if (task.purgingAt === undefined) {
         const uploads = uploadNamesIn(mdb.prepared("SELECT json FROM messages WHERE thread_id = ?").all(threadId).map((row) => String((row as { json: string }).json)).join("\n"));
-        commit("the thread removal", () => { task.purgingAt = at; if (uploads.length) task.purgeUploads = uploads; });
+        const sessions = host.threadSessions(threadId);
+        commit("the thread removal", () => { task.purgingAt = at; if (uploads.length) task.purgeUploads = uploads; if (sessions.length) task.purgeSessions = sessions; });
       }
       host.threadsGoing([threadId]);
       mdb.deleteThreads([threadId]);
       host.deleteThreadRecord(threadId, true);
-      if (!host.removeThreadUploads(task.purgeUploads ?? [])) return false;
+      if (!host.removeThreadLeftovers(threadId, { uploads: task.purgeUploads ?? [], sessions: task.purgeSessions ?? [] })) return false;
       commit("the thread removal", () => {
         if (bot) bot.tasks = bot.tasks!.filter((t) => t.threadId !== threadId);
         else group!.tasks = group!.tasks!.filter((t) => t.threadId !== threadId);

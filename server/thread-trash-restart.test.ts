@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DATA_DIR } from "./config.ts";
+import { DATA_DIR, EVENTS_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
-import { createDeleteLeftovers } from "./host/delete-leftovers.ts";
+import { createDeleteLeftovers, engineSessionFolders } from "./host/delete-leftovers.ts";
 import { threadsReferencing } from "./message-db.ts";
 import { Store } from "./store.ts";
 import { createThreadTrash, trashedRequestRefusal } from "./thread-trash.ts";
@@ -12,6 +13,7 @@ import { createThreadTrash, trashedRequestRefusal } from "./thread-trash.ts";
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "default" });
 const DAY = 24 * 60 * 60 * 1000;
 const UPLOAD = "00000001-0000-4000-8000-000000000000.png";
+const SESSION = "11111111-1111-4111-8111-111111111111";
 
 function wireLeftovers(store: Store, over: Partial<Parameters<typeof createDeleteLeftovers>[0]> = {}): void {
   createDeleteLeftovers({
@@ -195,5 +197,34 @@ describe("a removal that a restart stops", () => {
       fresh.appendMessage(live.threadId, { role: "user", kind: "text", text: `![photo](/api/attachments/${UPLOAD})` });
       expect(attachmentRefusal(fresh)).toBeNull();
     });
+  });
+
+  it("still removes the engine sessions when the deferred clean-up never ran, after a restart", () => {
+    const home = mkdtempSync(join(tmpdir(), "seira-trash-home-"));
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const task = store.createTask(bot.id, "Sessions")!;
+    mkdirSync(EVENTS_DIR, { recursive: true });
+    writeFileSync(join(EVENTS_DIR, `${task.threadId}.ndjson`), `${JSON.stringify({ type: "session.started", threadId: task.threadId, sessionId: SESSION })}\n`);
+    const session = join(home, ".claude", "projects", "-work", `${SESSION}.jsonl`);
+    mkdirSync(join(home, ".claude", "projects", "-work"), { recursive: true });
+    writeFileSync(session, "x");
+    const box = join(DATA_DIR, "box-uploads", bot.id, task.threadId, "notes.txt");
+    mkdirSync(join(DATA_DIR, "box-uploads", bot.id, task.threadId), { recursive: true });
+    writeFileSync(box, "x");
+    wireLeftovers(store, { defer: () => {}, engineFolders: () => { throw new Error("home is not mounted"); }, warn: () => {} });
+    const start = 1_000_000;
+    store.trashTasks(bot.id, [task.threadId], start);
+    expect(store.purgeTrashedThread({ kind: "bot", id: bot.id }, task.threadId, start + 31 * DAY)).toBe(false);
+    expect(existsSync(join(EVENTS_DIR, `${task.threadId}.ndjson`))).toBe(false);
+    expect([existsSync(session), existsSync(box)]).toEqual([true, false]);
+
+    const fresh = new Store(selection);
+    expect(fresh.trashedTaskByThread(bot.id, task.threadId)?.purgeSessions).toEqual([SESSION]);
+    wireLeftovers(fresh, { defer: () => {}, engineFolders: () => engineSessionFolders(DATA_DIR, [{ HOME: home }]) });
+    expect(createThreadTrash({ store: fresh, now: () => start + 32 * DAY }).sweep()).toBe(1);
+    expect(existsSync(session)).toBe(false);
+    expect(fresh.trashedTaskByThread(bot.id, task.threadId)).toBeUndefined();
+    rmSync(home, { recursive: true, force: true });
   });
 });

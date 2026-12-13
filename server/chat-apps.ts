@@ -513,8 +513,9 @@ export function createChatApps(deps: {
     pending = setTimeout(() => { pending = null; pendingAt = Infinity; sweep(); }, ms);
     pending.unref?.();
   };
-  const unsubscribe = deps.sweeps === false ? undefined : deps.store.onChange?.((change) => {
-    if (change.type === "thread.deleted" || change.type === "thread.trashed") later(2_000);
+  const unsubscribe = deps.store.onChange?.((change) => {
+    if (change.type === "thread.restored") liveListed = false;
+    else if (deps.sweeps !== false && (change.type === "thread.deleted" || change.type === "thread.trashed")) later(2_000);
   });
   if (deps.sweeps !== false) later(30_000);
   const files = createPageFiles({ docs });

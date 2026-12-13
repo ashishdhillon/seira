@@ -30,7 +30,7 @@ export interface ThreadTrashRouteDeps {
 }
 
 function wireGroupTask(task: GroupTask): GroupTask {
-  const { purgingAt: _purgingAt, purgeUploads: _purgeUploads, ...wire } = task;
+  const { purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, ...wire } = task;
   return wire;
 }
 

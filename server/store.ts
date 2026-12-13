@@ -92,9 +92,11 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   purgingAt?: number;
   /** Names of the uploads the messages of a thread under removal name, kept until its leftovers are cleaned. */
   purgeUploads?: string[];
+  /** The engine sessions of a thread under removal, kept until its leftovers are cleaned. */
+  purgeSessions?: string[];
 }
 
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "imported" | "purgingAt" | "purgeUploads";
+export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions";
 export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
@@ -106,7 +108,7 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
 export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
-    surfaceSource, askedAt: _askedAt, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, ...stored } = task;
+    surfaceSource, askedAt: _askedAt, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, ...stored } = task;
   const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
 }
@@ -132,6 +134,7 @@ export type StoreChange =
   | { type: "thread.deleted"; threadId: string }
   /** A person moved the thread to the Trash: revoke what it granted; remove no data. */
   | { type: "thread.trashed"; threadId: string }
+  | { type: "thread.restored"; threadId: string }
   | { type: "bot"; botId: string; /** Only this thread of the bot changed, besides the bot's own fields. */ threadId?: string }
   | { type: "bot.deleted"; botId: string }
   /** The fleet or the rooms were reordered as a whole; the broadcast carries every id in its new place. */
@@ -260,9 +263,9 @@ export function pruneRoomHolds(group: Pick<GroupRecord, "memberIds" | "holds" | 
 }
 
 export class Store {
-  private readonly trash = new ThreadTrashStore({ bots: () => this.bots, groups: () => this.groups, bot: (id) => this.own(id), group: (id) => this.group(id), commitBot: (bot, action, change) => this.commitBotChange(bot, action, change), commitGroup: (group, action, change) => this.commitGroupChange(group, action, change), emit: (change) => this.emit(change), mirrorActiveTask: (bot, task) => this.mirrorActiveTask(bot, task), refreshBotActivity: (bot) => this.refreshBotActivity(bot), taskByThread: (botId, threadId) => this.taskByThread(botId, threadId), threadsGoing: (ids) => this.threadsGoing(ids), removeThreadUploads: (names) => this.removeThreadUploads(names), deleteThreadRecord: (id, dbDone) => this.deleteThreadRecord(id, dbDone) });
+  private readonly trash = new ThreadTrashStore({ bots: () => this.bots, groups: () => this.groups, bot: (id) => this.own(id), group: (id) => this.group(id), commitBot: (bot, action, change) => this.commitBotChange(bot, action, change), commitGroup: (group, action, change) => this.commitGroupChange(group, action, change), emit: (change) => this.emit(change), mirrorActiveTask: (bot, task) => this.mirrorActiveTask(bot, task), refreshBotActivity: (bot) => this.refreshBotActivity(bot), taskByThread: (botId, threadId) => this.taskByThread(botId, threadId), threadsGoing: (ids) => this.threadsGoing(ids), threadSessions: (id) => this.threadSessions(id), removeThreadLeftovers: (id, saved) => this.removeThreadLeftovers(id, saved), deleteThreadRecord: (id, dbDone) => this.deleteThreadRecord(id, dbDone) });
   bots: BotRecord[] = []; /** Bots that live in another of the person's places (server/bot-link/), by their address here: found by id, never listed, counted, saved, moved or backed up. */ standIns = new Map<string, BotRecord>();
-  groups: GroupRecord[] = []; /** Told before a delete of these conversations is tried; "thread.deleted" follows only for those that went. Must not throw. */ threadsGoing: (threadIds: readonly string[]) => void = () => {}; /** Set by the leftovers cleaner: removes these uploads now; false while any stays behind. */ removeThreadUploads: (names: readonly string[]) => boolean = () => true;
+  groups: GroupRecord[] = []; /** Told before a delete of these conversations is tried; "thread.deleted" follows only for those that went. Must not throw. */ threadsGoing: (threadIds: readonly string[]) => void = () => {}; /** Set by the leftovers cleaner: the engine sessions a thread used. */ threadSessions: (threadId: string) => string[] = () => []; /** Set by the leftovers cleaner: removes these files of a thread now; false while any stays behind. */ removeThreadLeftovers: (threadId: string, saved: { uploads: readonly string[]; sessions: readonly string[] }) => boolean = () => true;
   private threads = new ThreadCache(() => this.busyThreadIds());
   private defaultSelection: () => ModelSelection;
   private completeNewBotSelection: (selection: ModelSelection) => ModelSelection;
