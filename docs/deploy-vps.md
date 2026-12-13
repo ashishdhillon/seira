@@ -428,10 +428,18 @@ cd /opt/seira
 V=X.Y.Z
 sudo curl -fsSLo update.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update.sh &&
   sudo curl -fsSLo update-runner.sh.new https://raw.githubusercontent.com/seira-bot/seira/v$V/deploy/update-runner.sh &&
+  grep -q -- --keep-settings update-runner.sh.new &&
   sudo chmod 755 update.sh.new update-runner.sh.new &&
   sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh &&
-  sudo ./update-runner.sh --install
+  sudo ./update-runner.sh --install --keep-settings
 ```
+
+`--keep-settings` keeps what the button has: its settings, such as another
+stable feed, and the trust in the folder's owner (`--trust-folder-owner`,
+below). Without it, `--install` takes the settings from the shell that runs it.
+When the runner of `X.Y.Z` is too old to know `--keep-settings`, the command
+stops before it replaces a file. Then update the server with `sudo ./update.sh`
+first, and use the version that it runs after that.
 
 In a checkout of this repository, add it from `seira/deploy` (it needs
 systemd, and restarts the server once), and run the same command again after
@@ -439,7 +447,7 @@ each `git pull`: until you do, the button runs nothing and the app shows this
 command.
 
 ```sh
-git pull && sudo ./update-runner.sh --install
+git pull && sudo ./update-runner.sh --install --keep-settings
 ```
 
 That places `/usr/local/sbin/seira-update-runner`, the systemd units

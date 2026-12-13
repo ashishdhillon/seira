@@ -7,7 +7,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { parseRun, parseRunner } from "../../server/server-update.ts";
+import { dockerRunnerSetup, parseRun, parseRunner } from "../../server/server-update.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
 import { killRunnerSnippet, verifyCloseOfCutOffRun } from "./close-audit.ts";
 
@@ -775,5 +775,77 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(mine.stderr).toContain("is yours, so it was left alone");
     expect(mine.stderr).toContain(`- ${box.state}/request:/run/seira-update/request`);
     expect(readFileSync(join(box.deploy, "docker-compose.override.yml"), "utf8")).toContain("MINE: 1");
+  });
+
+  it("the app's setup command sets the button up again from a plain shell with its feed and its trust, and replaces nothing for a runner that cannot keep them", () => {
+    const box = install();
+    const tools = rootTools(box.root);
+    // The installer's folder, with the scripts of an earlier release in it and in root's folder.
+    writeFileSync(join(box.deploy, "compose.yaml"), "# Written by Seira's installer (deploy/install.sh)\nname: deploy\nservices: {}\n");
+    rmSync(join(box.deploy, "docker-compose.yml"));
+    const earlier = "#!/bin/sh\n# 0.1.140\n";
+    for (const name of ["update.sh", "update-runner.sh"]) writeFileSync(join(box.deploy, name), earlier, { mode: 0o755 });
+    writeFileSync(join(box.state, "update.sh"), earlier);
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    const feed = "https://feed.example.test/stable.json";
+    const service = join(systemd, "seira-update.service");
+    writeFileSync(service, `[Service]\nType=oneshot\nEnvironment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=${feed}\n`);
+    // Two release tags: 0.1.151's runner keeps the settings, 0.1.149's does not know --keep-settings.
+    const fed = join(box.root, "fed");
+    const recorder = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
+    const releases = join(box.root, "releases");
+    const runnerText = readFileSync(RUNNER, "utf8");
+    const tag = (version: string, runner: string) => {
+      mkdirSync(join(releases, `v${version}`, "deploy"), { recursive: true });
+      writeFileSync(join(releases, `v${version}`, "deploy", "update.sh"), recorder);
+      writeFileSync(join(releases, `v${version}`, "deploy", "update-runner.sh"), runner);
+    };
+    tag("0.1.151", runnerText);
+    tag("0.1.149", runnerText.replace(/^.*--keep-settings\).*\n/m, ""));
+    // The host: sudo runs the command as it is, and curl reads the tags from the folder above.
+    const host = join(box.root, "host");
+    mkdirSync(host);
+    writeFileSync(join(host, "sudo"), '#!/bin/sh\nexec "$@"\n');
+    writeFileSync(join(host, "curl"), `#!/bin/sh
+for arg; do
+  shift
+  case "$arg" in
+    https://raw.githubusercontent.com/seira-bot/seira/*) arg="file://${releases}/\${arg#https://raw.githubusercontent.com/seira-bot/seira/}" ;;
+    *://*) exit 6 ;;
+  esac
+  set -- "$@" "$arg"
+done
+exec /usr/bin/curl "$@"
+`);
+    for (const name of ["sudo", "curl"]) chmodSync(join(host, name), 0o755);
+    // A plain shell: where root's files go on this test's host, and no setting of the button.
+    const shell = {
+      PATH: `${host}:${tools.fakes}:${join(box.root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: box.root, FAKE_DOCKER_DIR: box.fake,
+      SEIRA_SBIN_DIR: join(box.root, "sbin"), SEIRA_SYSTEMD_DIR: systemd, SEIRA_UPDATE_STATE_DIR: box.state, SEIRA_UPDATE_POLICY: box.policy,
+    };
+    const setup = (version: string) => spawnSync("sh", ["-c", dockerRunnerSetup(box.deploy, "installer", version)], { encoding: "utf8", env: shell, timeout: 30_000 });
+
+    const refused = setup("0.1.149");
+    expect(refused.status).not.toBe(0);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(readFileSync(join(box.deploy, name), "utf8"), name).toBe(earlier);
+    expect(readFileSync(join(box.state, "update.sh"), "utf8")).toBe(earlier);
+    expect(readFileSync(service, "utf8")).toContain(` SEIRA_STABLE_URL=${feed}\n`);
+
+    const done = setup("0.1.151");
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    for (const copy of [join(box.deploy, "update.sh"), join(box.state, "update.sh")]) expect(readFileSync(copy, "utf8"), copy).toBe(recorder);
+    for (const copy of [join(box.deploy, "update-runner.sh"), join(box.root, "sbin", "seira-update-runner")]) expect(readFileSync(copy, "utf8"), copy).toBe(runnerText);
+    expect(readdirSync(box.deploy).filter((name) => name.endsWith(".new"))).toEqual([]);
+    const unit = readFileSync(service, "utf8");
+    expect(unit).toContain(`Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=${feed}\n`);
+    expect(readFileSync(join(box.state, "trust"), "utf8")).toBe(`dir=${box.deploy}\n`);
+
+    // systemd starts the button with the unit's settings: the owner check passes on the trust, and update.sh gets the feed.
+    const settings = Object.fromEntries((/^Environment=(.*)$/m.exec(unit)?.[1] ?? "").split(" ").filter((pair) => pair.startsWith("SEIRA_"))
+      .map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
+    writeFileSync(box.request, "8d0c6a4e-0000-4000-8000-000000000000\n");
+    box.run(settings);
+    expect(existsSync(fed) ? readFileSync(fed, "utf8") : "").toBe(`--dir ${box.deploy}:${feed}\n`);
   });
 });

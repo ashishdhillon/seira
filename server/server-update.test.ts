@@ -44,8 +44,9 @@ const available: UpdateCheck = { current: "0.1.150", install: "docker", latest: 
 /** What the app shows to install the button in the installer's folder of a server on 0.1.150. */
 const INSTALLER_SETUP = "cd /opt/seira && sudo curl -fsSLo update.sh.new https://raw.githubusercontent.com/seira-bot/seira/v0.1.150/deploy/update.sh"
   + " && sudo curl -fsSLo update-runner.sh.new https://raw.githubusercontent.com/seira-bot/seira/v0.1.150/deploy/update-runner.sh"
+  + " && grep -q -- --keep-settings update-runner.sh.new"
   + " && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh"
-  + " && sudo ./update-runner.sh --install";
+  + " && sudo ./update-runner.sh --install --keep-settings";
 const runner: HostFacts = { runner: { layout: "installer", dir: "/opt/seira", held: false, release: true, ops: true }, writable: true, last: { run: 3, state: "done", result: "updated", at: NOW - 86_400_000 } };
 
 /** The two folders the installer's compose.yaml gives the server, as the runner leaves them, and a data folder. */
@@ -144,10 +145,10 @@ describe("the button's state", () => {
   it("has the installer's folder take update.sh and update-runner.sh of the server's own version before the button, and leaves a checkout's to git pull", () => {
     expect(dockerRunnerSetup("/opt/seira", "installer", "0.1.150")).toBe(INSTALLER_SETUP);
     const checkout: HostFacts = { ...runner, runner: { ...runner.runner!, layout: "compose", dir: "/srv/Seira/deploy" } };
-    expect(status({ facts: checkout }).setup).toBe("cd /srv/Seira/deploy && sudo ./update-runner.sh --install");
-    expect(status({ facts: { ...checkout, runner: { ...checkout.runner!, ops: false } } })).toMatchObject({ why: "old-runner", setup: "cd /srv/Seira/deploy && sudo ./update-runner.sh --install" });
+    expect(status({ facts: checkout }).setup).toBe("cd /srv/Seira/deploy && sudo ./update-runner.sh --install --keep-settings");
+    expect(status({ facts: { ...checkout, runner: { ...checkout.runner!, ops: false } } })).toMatchObject({ why: "old-runner", setup: "cd /srv/Seira/deploy && sudo ./update-runner.sh --install --keep-settings" });
     expect(status({ facts: { ...runner, runner: { ...runner.runner!, ops: false } } })).toMatchObject({ mode: "command", why: "old-runner", command: "cd /opt/seira && sudo ./update.sh", setup: INSTALLER_SETUP });
-    for (const version of ["0.1.150-dev", "main", "0.1.150; rm -rf /"]) expect(dockerRunnerSetup("/opt/seira", "installer", version), version).toBe("cd /opt/seira && sudo ./update-runner.sh --install");
+    for (const version of ["0.1.150-dev", "main", "0.1.150; rm -rf /"]) expect(dockerRunnerSetup("/opt/seira", "installer", version), version).toBe("cd /opt/seira && sudo ./update-runner.sh --install --keep-settings");
   });
 
   it("offers the button on an npm install whose host has the service runner, and never crosses the two layouts", () => {

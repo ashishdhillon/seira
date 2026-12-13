@@ -327,15 +327,17 @@ export function serviceRunnerSetup(version: string): string | undefined {
   return `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install`;
 }
 
-/** The command that installs the button of a Docker install. The installer's folder may hold the scripts of an earlier version,
- * so it first takes update.sh and update-runner.sh of this server's own version; a checkout gets them with git pull. Only a
- * release version X.Y.Z enters the command, because root runs it on the host. */
+/** The command that installs the button of a Docker install, or sets it up again with the feed and the trust it has. The
+ * installer's folder may hold the scripts of an earlier version, so it first takes update.sh and update-runner.sh of this
+ * server's own version, and replaces neither when that runner cannot keep the settings; a checkout gets them with git pull.
+ * Only a release version X.Y.Z enters the command, because root runs it on the host. */
 export function dockerRunnerSetup(dir: string, layout: HostRunner["layout"], version: string): string {
-  if (layout !== "installer" || !RELEASE_VERSION.test(version)) return `cd ${dir} && sudo ./update-runner.sh --install`;
+  const install = "sudo ./update-runner.sh --install --keep-settings";
+  if (layout !== "installer" || !RELEASE_VERSION.test(version)) return `cd ${dir} && ${install}`;
   const at = `https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy`;
   return `cd ${dir} && sudo curl -fsSLo update.sh.new ${at}/update.sh && sudo curl -fsSLo update-runner.sh.new ${at}/update-runner.sh`
-    + " && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh"
-    + " && sudo ./update-runner.sh --install";
+    + " && grep -q -- --keep-settings update-runner.sh.new"
+    + ` && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh && ${install}`;
 }
 
 export function serverUpdateStatus(input: {
