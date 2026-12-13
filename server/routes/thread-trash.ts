@@ -90,7 +90,7 @@ export function createThreadTrashRoutes(deps: ThreadTrashRouteDeps): RouteHandle
       return json(res, 200, { group: deps.groupState(store.group(group!.id)!, auth), task: store.groupTaskByThread(group!.id, threadId)! } satisfies TrashRestoreResponse);
     }
 
-    store.purgeTrashedThread(bot ? { kind: "bot", id: bot.id } : { kind: "group", id: group!.id }, threadId);
+    if (!store.purgeTrashedThread(bot ? { kind: "bot", id: bot.id } : { kind: "group", id: group!.id }, threadId)) return json(res, 409, { error: "removal not finished" });
     return json(res, 200, (bot ? { bot: deps.publicBot(store.bot(bot.id)!) } : { group: deps.groupState(store.group(group!.id)!, auth) }) satisfies TrashPermanentResponse);
   };
 }

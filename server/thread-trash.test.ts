@@ -1,10 +1,12 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextOpenThread } from "../shared/wire.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { createConversationShares } from "./host/conversation-shares.ts";
+import { createDeleteLeftovers } from "./host/delete-leftovers.ts";
 import { recallThreadIds } from "./recall.ts";
 import { CLIENT_ALLOW, serviceAllowed, type RequestAuth } from "./request-auth.ts";
 import { createChannelRoutes } from "./routes/channels.ts";
@@ -421,6 +423,27 @@ describe("thread trash routes", () => {
     store.trashTasks(bot.id, [doomed.threadId]);
     expect((await call(handler, "DELETE", `/api/bots/${bot.id}/tasks/${doomed.threadId}/permanent`)).status).toBe(200);
     expect(store.bot(bot.id)!.tasks!.some((task) => task.threadId === doomed.threadId)).toBe(false);
+  });
+
+  it("answers 409 and keeps the thread in the Trash while an upload stays", async () => {
+    const { store, bot, doomed, handler } = setup();
+    const upload = "00000001-0000-4000-8000-000000000000.png";
+    store.restoreTask(bot.id, doomed.threadId);
+    store.appendMessage(doomed.threadId, { role: "user", kind: "text", text: `![photo](/api/attachments/${upload})` });
+    const file = join(DATA_DIR, "attachments", upload);
+    mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+    writeFileSync(file, "x");
+    store.trashTasks(bot.id, [doomed.threadId], 1000);
+    createDeleteLeftovers({
+      dataDir: DATA_DIR, store, threadsReferencing: () => [], keptAttachments: () => new Set(), deleteAttachment: () => false,
+      engineFolders: () => ({ claude: [], codex: [], pi: [] }), layers: { journalFile: () => "", forget: () => {} }, defer: () => {},
+    });
+    const res = await call(handler, "DELETE", `/api/bots/${bot.id}/tasks/${doomed.threadId}/permanent`);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: "removal not finished" });
+    expect(existsSync(file)).toBe(true);
+    const listed = await call(handler, "GET", "/api/trash");
+    expect(listed.body.threads.map((row: any) => row.task.threadId)).toContain(doomed.threadId);
   });
 
   it("AC-13 refuses a bot shell on every Trash route and keeps bots out of the allow lists", async () => {

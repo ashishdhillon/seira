@@ -289,6 +289,18 @@ describe("a cleanup that fails", () => {
     expect([existsSync(session), existsSync(box)]).toEqual([false, false]);
   });
 
+  it("counts an upload that a delete reports as still on disk as a failure, with no throw", () => {
+    let answer = false;
+    const { dataDir, store, warnings } = fixture({ deleteAttachment: (name) => { if (!answer) return false; rmSync(join(dataDir, "attachments", name)); return true; } });
+    put(join(dataDir, "attachments", upload(1)));
+    expect(store.removeThreadUploads([upload(1)])).toBe(false);
+    expect(existsSync(join(dataDir, "attachments", upload(1)))).toBe(true);
+    expect(warnings).toHaveLength(1);
+    answer = true;
+    expect(store.removeThreadUploads([upload(1)])).toBe(true);
+    expect(existsSync(join(dataDir, "attachments", upload(1)))).toBe(false);
+  });
+
   it("is logged when the conversation cannot be read before it goes", () => {
     const { messages, store, warnings } = fixture();
     messages.set("t1", [{ toJSON() { throw new Error("unreadable"); } }]);

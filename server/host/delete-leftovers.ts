@@ -61,7 +61,8 @@ export interface DeleteLeftoversDeps {
   /** Stored names something other than a transcript uses (pictures, routines' files, files on their way into a turn);
    * null while that cannot be read, and then no upload is removed. */
   keptAttachments(): ReadonlySet<string> | null;
-  deleteAttachment(name: string): void;
+  /** False when the file is still on disk; a throw means the same. */
+  deleteAttachment(name: string): boolean | void;
   engineFolders(): EngineSessionFolders;
   layers: MemoryLayerRecords;
   /** Runs `flush` once the delete under way has finished, so one pass covers every conversation it removed. */
@@ -271,7 +272,7 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
       attempt(`the upload ${name}`, () => {
         try {
           if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || deps.threadsReferencing(name).length) return;
-          deps.deleteAttachment(name);
+          if (deps.deleteAttachment(name) === false) throw new Error("it is still on disk");
         } catch (error) { complete = false; throw error; }
       });
     }

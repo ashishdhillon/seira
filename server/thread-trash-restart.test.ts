@@ -117,6 +117,29 @@ describe("a removal that a restart stops", () => {
     expect(store.trashedTaskByThread(bot.id, task.threadId)).toBeUndefined();
   });
 
+  it("keeps the record when an upload delete reports failure without a throw, and a new process finishes it", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const task = store.createTask(bot.id, "Stuck")!;
+    store.appendMessage(task.threadId, { role: "user", kind: "text", text: `![photo](/api/attachments/${UPLOAD})` });
+    const file = join(DATA_DIR, "attachments", UPLOAD);
+    mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+    writeFileSync(file, "x");
+    wireLeftovers(store, { defer: () => {}, deleteAttachment: () => false });
+    const start = 1_000_000;
+    store.trashTasks(bot.id, [task.threadId], start);
+    expect(store.purgeTrashedThread({ kind: "bot", id: bot.id }, task.threadId, start + 31 * DAY)).toBe(false);
+    expect(existsSync(file)).toBe(true);
+    expect(store.trashedTaskByThread(bot.id, task.threadId)?.purgingAt).toBeDefined();
+
+    const fresh = new Store(selection);
+    expect(fresh.trashedTaskByThread(bot.id, task.threadId)?.purgeUploads).toEqual([UPLOAD]);
+    wireLeftovers(fresh, { defer: () => {} });
+    expect(createThreadTrash({ store: fresh, now: () => start + 32 * DAY }).sweep()).toBe(1);
+    expect(existsSync(file)).toBe(false);
+    expect(fresh.trashedTaskByThread(bot.id, task.threadId)).toBeUndefined();
+  });
+
   it("does the same for a channel thread", () => {
     const store = new Store(selection);
     const bot = store.createBot({}, { seedMessages: false });

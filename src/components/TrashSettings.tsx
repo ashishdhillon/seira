@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
+import { ApiError } from "@/state/api";
 import { deleteTrashedThread, listTrashedThreads, restoreTrashedThread, trashDaysLeft, type TrashedThread } from "@/lib/trash";
 import { useStore } from "@/state/store";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -16,10 +17,10 @@ export function TrashSettings({ now = Date.now }: { now?: () => number }) {
   const [deleting, setDeleting] = useState<TrashedThread | null>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (keepError = false) => {
     try {
       setEntries(await listTrashedThreads());
-      setError("");
+      if (!keepError) setError("");
     } catch {
       setError(t("settings.trash.loadError"));
     }
@@ -33,8 +34,8 @@ export function TrashSettings({ now = Date.now }: { now?: () => number }) {
       await action(entry);
       setEntries((current) => current?.filter((candidate) => keyOf(candidate) !== keyOf(entry)) ?? null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("settings.trash.actionError"));
-      void load();
+      setError(cause instanceof Error && !(cause instanceof ApiError && cause.status === 409) ? cause.message : t("settings.trash.actionError"));
+      void load(true);
     } finally {
       setBusyKey(null);
     }

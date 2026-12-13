@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/state/api";
 import { api } from "@/state/store";
 import { TrashSettings } from "./TrashSettings";
 
@@ -85,5 +86,20 @@ describe("TrashSettings", () => {
     await act(async () => { button(dialog, "Cancel").click(); });
     expect(get).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain("Plan the launch");
+  });
+
+  it("keeps the row and shows a plain error after the list refreshes, when removal does not finish", async () => {
+    get.mockResolvedValueOnce({ threads: [entry("a", "Plan the launch", 20)] });
+    await mount();
+    await act(async () => { button(host, "Delete now").click(); });
+    const dialog = document.querySelector<HTMLElement>("[role=alertdialog], [role=dialog]")!;
+    get.mockRejectedValueOnce(new ApiError("removal not finished", 409, { error: "removal not finished" }));
+    get.mockResolvedValueOnce({ threads: [entry("a", "Plan the launch", 20)] });
+    await act(async () => { button(dialog, "Delete now").click(); });
+    expect(get).toHaveBeenLastCalledWith("/api/trash");
+    expect(host.textContent).toContain("Plan the launch");
+    const alert = host.querySelector("[role=alert]");
+    expect(alert?.textContent).toBe("That didn't work. Try again.");
+    expect(host.textContent).not.toContain("removal not finished");
   });
 });
