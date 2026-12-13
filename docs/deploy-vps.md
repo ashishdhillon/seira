@@ -447,8 +447,14 @@ each `git pull`: until you do, the button runs nothing and the app shows this
 command.
 
 ```sh
-git pull && sudo ./update-runner.sh --install --keep-settings
+(grep -q -- --keep-settings update-runner.sh || git pull) && sudo ./update-runner.sh --install --keep-settings
 ```
+
+It runs `git pull` only when the checkout's `update-runner.sh` does not know
+`--keep-settings`. A checkout at a release tag, or one without a remote, sets
+the button up again with the runner it has. When that pull fails, first move
+the checkout to a revision whose `update-runner.sh` knows `--keep-settings`,
+such as a current branch or a recent release tag. Then run the command again.
 
 That places `/usr/local/sbin/seira-update-runner`, the systemd units
 `seira-update.path` and `seira-update.service`, and root's folder
