@@ -327,19 +327,22 @@ export function serviceRunnerSetup(version: string): string | undefined {
   return `curl -fsSL https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy/service-update-runner.sh -o service-update-runner.sh && sudo bash service-update-runner.sh --install`;
 }
 
-/** The command that installs the button of a Docker install, or sets it up again with the feed and the trust it has. The
- * folder may hold the scripts of an earlier version, whose runner does not know --keep-settings. A checkout with such a
- * runner first takes the current ones with git pull. The installer's folder first takes update.sh and update-runner.sh of
- * this server's own version, and replaces neither when that runner cannot keep the settings.
+/** The command that installs the button of a Docker install, or sets it up again with the feed and the trust it has. It
+ * keeps the folder's scripts when their runner knows --keep-settings, so a server moved to an older release keeps the
+ * newer ones. With an earlier runner, a checkout first takes the current ones with git pull, and the installer's folder
+ * takes update.sh and update-runner.sh of this server's own version, replacing neither when that runner cannot keep the
+ * settings. When an update left the installer's folder a release's scripts to take, update.sh takes them first.
  * Only a release version X.Y.Z enters the command, because root runs it on the host. */
 export function dockerRunnerSetup(dir: string, layout: HostRunner["layout"], version: string): string {
   const install = "sudo ./update-runner.sh --install --keep-settings";
-  if (layout !== "installer") return `cd ${dir} && (grep -q -- --keep-settings update-runner.sh || git pull) && ${install}`;
+  const current = "grep -q -- --keep-settings update-runner.sh";
+  if (layout !== "installer") return `cd ${dir} && (${current} || git pull) && ${install}`;
   if (!RELEASE_VERSION.test(version)) return `cd ${dir} && ${install}`;
   const at = `https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy`;
-  return `cd ${dir} && sudo curl -fsSLo update.sh.new ${at}/update.sh && sudo curl -fsSLo update-runner.sh.new ${at}/update-runner.sh`
+  const take = `sudo curl -fsSLo update.sh.new ${at}/update.sh && sudo curl -fsSLo update-runner.sh.new ${at}/update-runner.sh`
     + " && grep -q -- --keep-settings update-runner.sh.new"
-    + ` && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh && ${install}`;
+    + " && sudo chmod 755 update.sh.new update-runner.sh.new && sudo mv update.sh.new update.sh && sudo mv update-runner.sh.new update-runner.sh";
+  return `cd ${dir} && if sudo test -s .update/refresh; then sudo ./update.sh --take-scripts; else ${current} || (${take}); fi && ${install}`;
 }
 
 export function serverUpdateStatus(input: {

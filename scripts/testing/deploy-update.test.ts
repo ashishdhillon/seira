@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { dockerRunnerSetup } from "../../server/server-update.ts";
 import { LEGACY_SERVICE } from "./legacy-names.mjs";
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "deploy", "update.sh");
@@ -796,7 +797,7 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     writeFileSync(join(box.deploy, "compose.yaml"), TUNNEL);
     const installed = join(box.root, "runner-args");
     const places = 'case "$2" in --keep-settings) ;; *) echo "Unknown option: $2" >&2; exit 1 ;; esac\n'
-      + 'mkdir -p "$SEIRA_UPDATE_STATE_DIR" "$SEIRA_SBIN_DIR" && cp "$4/update.sh" "$SEIRA_UPDATE_STATE_DIR/update.sh" && cp "$0" "$SEIRA_SBIN_DIR/seira-update-runner"\n';
+      + 'mkdir -p "$SEIRA_UPDATE_STATE_DIR" "$SEIRA_SBIN_DIR" && cp "${4:-.}/update.sh" "$SEIRA_UPDATE_STATE_DIR/update.sh" && cp "$0" "$SEIRA_SBIN_DIR/seira-update-runner"\n';
     const files: Record<string, string | null> = {
       "update.sh": options.update === undefined ? `${readFileSync(SCRIPT, "utf8")}# 0.1.151\n` : options.update,
       "update-runner.sh": options.runner === undefined ? `#!/bin/sh\nprintf '%s\\n' "$*" >> "${installed}"\n${places}` : options.runner,
@@ -1102,6 +1103,90 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     expect(plain()).toEqual([NOW, BUTTON, ...STILL_OLD]);
     agreed("after --allow-older");
     expect(plain()).toEqual(STILL_OLD);
+  });
+
+  /** The app's setup command for 0.1.150, run from a plain shell. The tag of 0.1.151 is the source; that of 0.1.150 has
+   * scripts whose runner keeps the settings too, which only an earlier runner in the folder may take. */
+  function appSetup(box: ReturnType<typeof installer>) {
+    const tags = join(box.root, "releases");
+    mkdirSync(join(tags, "v0.1.150", "deploy"), { recursive: true });
+    writeFileSync(join(tags, "v0.1.150", "deploy", "update.sh"), "#!/bin/sh\n# 0.1.150\n");
+    writeFileSync(join(tags, "v0.1.150", "deploy", "update-runner.sh"), `${box.files["update-runner.sh"]}# 0.1.150\n`);
+    symlinkSync(box.source, join(tags, "v0.1.151"));
+    const host = join(box.root, "host");
+    mkdirSync(host);
+    writeFileSync(join(host, "sudo"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    writeFileSync(join(host, "curl"), `#!/bin/sh
+for arg; do
+  shift
+  case "$arg" in https://raw.githubusercontent.com/seira-bot/seira/*) arg="file://${tags}/\${arg#https://raw.githubusercontent.com/seira-bot/seira/}" ;; esac
+  set -- "$@" "$arg"
+done
+exec /usr/bin/curl "$@"
+`, { mode: 0o755 });
+    const shell = {
+      PATH: `${host}:${join(box.root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: box.root, FAKE_DOCKER_DIR: box.fake,
+      SEIRA_UPDATE_STATE_DIR: box.runnerState, SEIRA_SBIN_DIR: join(box.root, "sbin"), SEIRA_SYSTEMD_DIR: join(box.root, "systemd"),
+    };
+    return () => {
+      const result = spawnSync("sh", ["-c", dockerRunnerSetup(box.deploy, "installer", "0.1.150")], { encoding: "utf8", env: shell, timeout: 60_000 });
+      expect(box.state().containers.seira.image).toBe(OLD.id);
+      expect(readdirSync(box.deploy).filter((name) => name.endsWith(".new"))).toEqual([]);
+      return { ...result, said: result.stdout.trim().split("\n") };
+    };
+  }
+  const BY_APP = "--install --keep-settings";
+
+  it("the app's setup command keeps the newer scripts after a move to an older release", () => {
+    const box = installer({ button: true, root: true });
+    const setup = appSetup(box);
+    expect(box.run().said.slice(-2)).toEqual([NOW, BUTTON]);
+    writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
+    const older = box.run(["--allow-older"]);
+    expect(older.status, older.stdout + older.stderr).toBe(0);
+    expect(older.said).toContain("Updated from 0.1.151 to 0.1.150.");
+    expect(box.due()).toBeNull();
+
+    const kept = setup();
+    expect(kept.status, kept.stdout + kept.stderr).toBe(0);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toEqual([`--install --keep-settings --dir ${box.deploy} --no-restart`, BY_APP]);
+
+    // A record for a release older than the one that runs is left from before the server moved another way.
+    writeFileSync(join(box.deploy, ".update", "refresh"), "0.1.149\n");
+    const stale = setup();
+    expect(stale.status, stale.stdout + stale.stderr).toBe(0);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toHaveLength(3);
+    expect(box.due()).toBeNull();
+  });
+
+  it("the app's setup command finishes a refresh left due through a move to an older release, and sets up no mixed pair", () => {
+    const { box, away, back } = stoppedBetween();
+    const setup = appSetup(box);
+    away();
+    expect(box.run(["--allow-older"]).status).toBe(0);
+    expect(box.due()).toBe("0.1.151\n");
+
+    const unreachable = setup();
+    expect(unreachable.status).toBe(4);
+    expect(unreachable.said).toEqual([UNREACHABLE]);
+    expect(box.own("update.sh")).toBe(box.files["update.sh"]);
+    expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(box.button()).toEqual({ "update.sh": null, "update-runner.sh": null });
+    expect(box.installs()).toEqual([]);
+    expect(box.due()).toBe("0.1.151\n");
+
+    back();
+    const done = setup();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.slice(0, 2)).toEqual([NOW, BUTTON]);
+    for (const name of ["update.sh", "update-runner.sh"]) expect(box.own(name), name).toBe(box.files[name]);
+    expect(box.button()).toEqual(box.files);
+    expect(box.installs()).toEqual([`--install --keep-settings --dir ${box.deploy} --no-restart`, BY_APP]);
+    expect(box.due()).toBeNull();
   });
 
   it("takes the new version's files when it keeps an update that was killed after the new version had started", () => {

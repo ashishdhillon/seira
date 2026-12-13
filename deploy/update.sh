@@ -6,6 +6,7 @@
 #   ./update.sh --check          say what would change, and change nothing
 #   ./update.sh --rollback       put back the version and the data from before the last update (asks first; --yes)
 #   ./update.sh --allow-older    go ahead when the version asked for is older than, or no newer than, the one running
+#   ./update.sh --take-scripts   give this folder and the button the update.sh and update-runner.sh an update left due
 #   ./update.sh --dir PATH       the install's folder, when it is not this one (the installer's: /opt/seira)
 #
 # It runs on the server itself, beside docker-compose.yml, because a server cannot replace its own container. The steps
@@ -744,7 +745,12 @@ button_setting() { sed -n 's/^Environment=//p' "$BUTTON_UNIT" 2>/dev/null | tr '
 take_scripts() { # the release that runs
   local due source name button=no changed=no
   due=$(head -n 1 "$REFRESH" 2>/dev/null) || return 0
-  [ -n "$due" ] && { [ "$due" = "$1" ] || { is_version "$1" && older_than "$1" "$due"; }; } || return 0
+  [ -n "$due" ] && is_version "$1" || return 0
+  # A record for a release older than the one that runs is dropped: the server moved past it another way.
+  if ! is_version "$due" || older_than "$due" "$1"; then
+    rm -f "$REFRESH"
+    return 0
+  fi
   if grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then button=yes; fi
   # Only root can give the button its copies.
   if [ "$button" = yes ] && [ "$(id -u)" != 0 ]; then return 0; fi
@@ -954,7 +960,7 @@ resolve_target() {
 }
 
 usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -970,6 +976,7 @@ while [ $# -gt 0 ]; do
     --replace-local-build) REPLACE_BUILD=yes ;;
     --allow-older) ALLOW_OLDER=yes ;;
     --print-target) MODE=target ;;
+    --take-scripts) MODE=scripts ;;
     -h | --help) usage 0 ;;
     *) printf 'Unknown option: %s\n\n' "$1"; usage 4 ;;
   esac
@@ -1046,6 +1053,15 @@ if [ "$BY_RUNNER" = 1 ]; then
   RUNNING_VERSION=$J_previous_version
 fi
 is_version "$RUNNING_VERSION" || RUNNING_VERSION=$J_previous_version
+if [ "$MODE" = scripts ]; then
+  if [ ! -s "$REFRESH" ]; then
+    say "No update left update.sh and update-runner.sh to take. Nothing to do."
+    exit 0
+  fi
+  refresh_scripts "$J_previous_version"
+  [ ! -s "$REFRESH" ] || exit 4
+  exit 0
+fi
 # Work an earlier update left for the release whose image runs: before the next version is chosen, which may be older.
 [ "$MODE" = update ] && [ "$J_running" = yes ] && refresh_scripts "$J_previous_version"
 
