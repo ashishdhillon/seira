@@ -685,7 +685,7 @@ describe("a live folder page", () => {
     const apps = createChatApps({ store: fake.store, dataDir: mkdtempSync(join(tmpdir(), "seira-chat-apps-")), sweeps: false, liveRows: live, ...(maxBytes ? { maxBytes } : {}), ...(paused ? { paused } : {}), ...(liveRoots ? { liveRoots } : {}) });
     opened.push(apps);
     const folders = async () => ({ roots: [base], vmWorkspace: null });
-    const show = (input: Record<string, unknown>) => apps.createAppCard({ bot: SCOUT, threadId: THREAD, input: { tool: "show_html", title: "Dash", ...input }, folders });
+    const show = (input: Record<string, unknown>, threadId = THREAD) => apps.createAppCard({ bot: SCOUT, threadId, input: { tool: "show_html", title: "Dash", ...input }, folders });
     const row = (id: string) => fake.rows(THREAD).find((message) => message.id === id)!;
     return { apps, base, dash, live, show, row, rows: () => fake.rows(THREAD), patch: fake.store.patchMessage, fake };
   }
@@ -730,6 +730,28 @@ describe("a live folder page", () => {
     writeFileSync(join(dash, "data.csv"), "day,sales\n1,10\n2,25\n");
     expect(await apps.refreshLive()).toBe(1);
     expect(row("m1").app).toMatchObject({ live: true, rev: 1 });
+  });
+
+  it("keeps every shown page watched when a full list loses one page to the Trash and gets one back", async () => {
+    const { apps, dash, live, show, fake } = liveSetup();
+    const stored: Array<{ threadId: string; messageId: string }> = [];
+    const page = async (threadId: string) => {
+      const made = await show({ path: "dash", live: true }, threadId);
+      if (!made.ok) throw new Error("the page was not made");
+      stored.unshift({ threadId, messageId: made.messageId });
+    };
+    await page("back");
+    fake.trashed.add("back");
+    for (let i = 0; i < 50; i++) await page(`p${i}`);
+    live.mockImplementation(() => stored);
+    expect(await apps.refreshLive()).toBe(0);
+    fake.trashed.add("p49");
+    fake.emit({ type: "thread.trashed", threadId: "p49" });
+    fake.trashed.delete("back");
+    fake.emit({ type: "thread.restored", threadId: "back" });
+    expect(await apps.refreshLive()).toBe(0);
+    writeFileSync(join(dash, "data.csv"), "day,sales\n1,10\n2,25\n");
+    expect(await apps.refreshLive()).toBe(50);
   });
 
   it("reloads in place when a file in its folder changes, and not otherwise", async () => {

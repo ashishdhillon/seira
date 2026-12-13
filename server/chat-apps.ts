@@ -532,26 +532,36 @@ export function createChatApps(deps: {
     const key = `${threadId}\n${messageId}`;
     if (live.has(key)) return;
     live.set(key, { threadId, messageId });
+    if (live.size > LIVE_PAGES_MAX) for (const [old, entry] of live) if (!shownLive(entry)) live.delete(old);
     // The newest pages are kept: a Map iterates oldest first.
     for (const old of live.keys()) { if (live.size <= LIVE_PAGES_MAX) break; live.delete(old); }
   };
-  const newestShown = (rows: Array<{ threadId: string; messageId: string }>) => {
+  const shownLive = (page: { threadId: string; messageId: string }) => Boolean(appRow(deps.store, page.threadId, page.messageId)?.app.live);
+  /** Drops watches of pages no longer shown, then watches the newest shown pages of `rows` (newest first), keeping what is known of each. */
+  const relist = (rows: Array<{ threadId: string; messageId: string }>) => {
     const shown: Array<{ threadId: string; messageId: string }> = [];
     for (const row of rows) {
       if (shown.length >= LIVE_PAGES_MAX) break;
-      if (appRow(deps.store, row.threadId, row.messageId)?.app.live) shown.push(row);
+      if (shownLive(row)) shown.push(row);
     }
-    return shown;
+    for (const [key, entry] of live) if (!shownLive(entry)) live.delete(key);
+    for (const { threadId, messageId } of shown.reverse()) {
+      const key = `${threadId}\n${messageId}`;
+      const known = live.get(key);
+      live.delete(key);
+      live.set(key, known ?? { threadId, messageId });
+    }
+    for (const old of live.keys()) { if (live.size <= LIVE_PAGES_MAX) break; live.delete(old); }
   };
   const watchIfLive = (threadId: string, result: AgentCardResult) => {
-    if (result.ok && appRow(deps.store, threadId, result.messageId)?.app.live) watch(threadId, result.messageId);
+    if (result.ok && shownLive({ threadId, messageId: result.messageId })) watch(threadId, result.messageId);
     return result;
   };
   const refreshOnce = async (): Promise<number> => {
     if (deps.paused?.()) return 0;
     if (!liveListed) {
       liveListed = true;
-      try { for (const row of newestShown(deps.liveRows?.() ?? []).reverse()) watch(row.threadId, row.messageId); } catch (error) {
+      try { relist(deps.liveRows?.() ?? []); } catch (error) {
         console.error("chat apps: could not read live pages", error);
       }
     }

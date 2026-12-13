@@ -49,7 +49,8 @@ export interface DeleteLeftoversDeps {
     readonly bots: ReadonlyArray<{ id: string; threadId?: string; resumeCursors?: Cursors; tasks?: ReadonlyArray<{ threadId: string; resumeCursors?: Cursors; purgeUploads?: readonly string[]; purgeSessions?: readonly string[] }> }>;
     /** Channels: a removal that a stop cut short keeps its upload names on the thread's record. */
     readonly groups?: ReadonlyArray<{ tasks?: ReadonlyArray<{ threadId: string; purgeUploads?: readonly string[]; purgeSessions?: readonly string[] }> }>;
-    messagesFor(threadId: string): readonly unknown[];
+    /** Every message of the thread, a trashed one included. */
+    storedMessages(threadId: string): readonly unknown[];
     onChange(listener: (change: Change) => void): unknown;
     /** Set here: the store calls it before it tries to delete these conversations. */
     threadsGoing: (threadIds: readonly string[]) => void;
@@ -252,7 +253,7 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
   function note(threadId: string): void {
     if (!ID.test(threadId)) return;
     const found: Noted = { attachments: new Set(), sessions: sessionsOf(threadId) };
-    for (const name of uploadNamesIn(JSON.stringify(deps.store.messagesFor(threadId)))) found.attachments.add(name);
+    for (const name of uploadNamesIn(JSON.stringify(deps.store.storedMessages(threadId)))) found.attachments.add(name);
     for (const group of deps.store.groups ?? []) for (const task of group.tasks ?? []) if (task.threadId === threadId) for (const name of task.purgeUploads ?? []) found.attachments.add(name);
     for (const bot of deps.store.bots) for (const task of bot.tasks ?? []) if (task.threadId === threadId) for (const name of task.purgeUploads ?? []) found.attachments.add(name);
     noted.delete(threadId);

@@ -1057,6 +1057,9 @@ export class Store {
     return this.thread(threadId).messages;
   }
 
+  /** Also a trashed thread's messages: only the clean-up of a deleted conversation reads them, never a person. */
+  storedMessages(threadId: string): readonly Message[] { return this.thread(threadId).messages; }
+
   /** Legacy rows without a parentId chain only on a full load, so a bounded page missing that context falls back to one. */
   messagesTail(threadId: string, limit: number): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
     let state = this.threads.get(threadId);
