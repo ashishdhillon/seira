@@ -17,7 +17,7 @@ const COMPUTER_CONTROL_PATH = /^\/api\/bots\/[\w-]+\/computer\/control$/;
 const ATTACHMENT_PATH = /^\/api\/attachments\/([\w.-]+)$/;
 
 /** The 404 a request gets when it names a thread in the Trash, or a file only such threads hold; null for any other request. The Trash routes are the only way to reach a trashed thread. */
-export function trashedRequestRefusal(input: { path: string; method?: string; query: URLSearchParams; trashed(): ReadonlySet<string>; referencing(name: string): readonly string[] }): string | null {
+export function trashedRequestRefusal(input: { path: string; method?: string; query: URLSearchParams; trashed(): ReadonlySet<string>; referencing(name: string): readonly string[]; underRemoval(name: string): readonly string[] }): string | null {
   const { path, query } = input;
   if (isTrashRoute(path)) return null;
   // A viewer's lease outlives its conversation, so a POST to the computer control still reaches the lease release; the route refuses every other action.
@@ -28,7 +28,7 @@ export function trashedRequestRefusal(input: { path: string; method?: string; qu
   if (ids.some((id) => id !== undefined && trashed.has(id))) return "no such conversation";
   const attachment = ATTACHMENT_PATH.exec(path)?.[1];
   if (attachment !== undefined) {
-    const holders = input.referencing(attachment);
+    const holders = [...input.referencing(attachment), ...input.underRemoval(attachment)];
     if (holders.length > 0 && holders.every((id) => trashed.has(id))) return "no such attachment";
   }
   return null;

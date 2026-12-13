@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { createDeleteLeftovers } from "./host/delete-leftovers.ts";
+import { threadsReferencing } from "./message-db.ts";
 import { Store } from "./store.ts";
-import { createThreadTrash } from "./thread-trash.ts";
+import { createThreadTrash, trashedRequestRefusal } from "./thread-trash.ts";
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "default" });
 const DAY = 24 * 60 * 60 * 1000;
@@ -161,5 +162,38 @@ describe("a removal that a restart stops", () => {
     expect(sweeper.sweep()).toBe(1);
     expect(existsSync(file)).toBe(false);
     expect(store.trashedThreads().some((row) => row.task.threadId === task.threadId)).toBe(false);
+  });
+
+  describe("an upload that only an unfinished removal still holds", () => {
+    const attachmentRefusal = (store: Store) => trashedRequestRefusal({ path: `/api/attachments/${UPLOAD}`, method: "GET", query: new URLSearchParams(), trashed: () => store.trashedThreadIds(), referencing: threadsReferencing, underRemoval: (name) => store.threadsRemovingUpload(name) });
+
+    function interruptedRemoval() {
+      const store = new Store(selection);
+      const bot = store.createBot({}, { seedMessages: false });
+      const task = store.createTask(bot.id, "Stuck")!;
+      store.appendMessage(task.threadId, { role: "user", kind: "text", text: `![photo](/api/attachments/${UPLOAD})` });
+      mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+      writeFileSync(join(DATA_DIR, "attachments", UPLOAD), "x");
+      wireLeftovers(store, { defer: () => {}, deleteAttachment: () => false });
+      store.trashTasks(bot.id, [task.threadId], 1_000_000);
+      expect(store.purgeTrashedThread({ kind: "bot", id: bot.id }, task.threadId, 1_000_000 + 31 * DAY)).toBe(false);
+      expect(threadsReferencing(UPLOAD)).toEqual([]);
+      return { bot, task };
+    }
+
+    it("stays out of reach after a restart", () => {
+      interruptedRemoval();
+      const fresh = new Store(selection);
+      expect(existsSync(join(DATA_DIR, "attachments", UPLOAD))).toBe(true);
+      expect(attachmentRefusal(fresh)).toBe("no such attachment");
+    });
+
+    it("stays readable while a live thread still uses it", () => {
+      const { bot } = interruptedRemoval();
+      const fresh = new Store(selection);
+      const live = fresh.createTask(bot.id, "Live")!;
+      fresh.appendMessage(live.threadId, { role: "user", kind: "text", text: `![photo](/api/attachments/${UPLOAD})` });
+      expect(attachmentRefusal(fresh)).toBeNull();
+    });
   });
 });

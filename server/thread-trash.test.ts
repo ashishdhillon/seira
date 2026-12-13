@@ -331,8 +331,8 @@ describe("thread trash sweep", () => {
 
 describe("thread trash request gate", () => {
   const trashed = new Set(["t-trashed"]);
-  const gate = (path: string, referencing: string[] = []) =>
-    trashedRequestRefusal({ path: path.split("?")[0]!, query: new URL(`http://x${path}`).searchParams, trashed: () => trashed, referencing: () => referencing });
+  const gate = (path: string, referencing: string[] = [], underRemoval: string[] = []) =>
+    trashedRequestRefusal({ path: path.split("?")[0]!, query: new URL(`http://x${path}`).searchParams, trashed: () => trashed, referencing: () => referencing, underRemoval: () => underRemoval });
 
   it("answers 404 for reads and writes by thread id", () => {
     expect(gate("/api/threads/t-trashed/messages")).toBe("no such conversation");
@@ -346,6 +346,8 @@ describe("thread trash request gate", () => {
     expect(gate("/api/attachments/a.png", ["t-trashed"])).toBe("no such attachment");
     expect(gate("/api/attachments/a.png", ["t-trashed", "t-live"])).toBeNull();
     expect(gate("/api/attachments/a.png", [])).toBeNull();
+    expect(gate("/api/attachments/a.png", [], ["t-trashed"])).toBe("no such attachment");
+    expect(gate("/api/attachments/a.png", ["t-live"], ["t-trashed"])).toBeNull();
   });
 
   it("lets the Trash routes and live threads through", () => {
@@ -358,7 +360,7 @@ describe("thread trash request gate", () => {
   it("lets a lease release reach the computer control after its thread went to the Trash, but not a read", () => {
     const control = "/api/bots/b1/computer/control?threadId=t-trashed";
     expect(gate(control)).toBe("no such conversation");
-    expect(trashedRequestRefusal({ path: "/api/bots/b1/computer/control", method: "POST", query: new URL(`http://x${control}`).searchParams, trashed: () => trashed, referencing: () => [] })).toBeNull();
+    expect(trashedRequestRefusal({ path: "/api/bots/b1/computer/control", method: "POST", query: new URL(`http://x${control}`).searchParams, trashed: () => trashed, referencing: () => [], underRemoval: () => [] })).toBeNull();
   });
 });
 

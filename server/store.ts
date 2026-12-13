@@ -1251,6 +1251,7 @@ export class Store {
   threadTrashed(threadId: string): boolean { return this.trash.isTrashed(threadId); }
   trashedThreadIds(): ReadonlySet<string> { return this.trash.threadIds(); }
   trashedThreads() { return this.trash.threads(); }
+  threadsRemovingUpload(name: string): string[] { return this.trash.threadsRemovingUpload(name); }
   trashTasks(botId: string, threadIds: string[], at = Date.now()) { return this.trash.trashTasks(botId, threadIds, at); }
   deleteTasks(botId: string, threadIds: string[]) { return this.trash.deleteTasks(botId, threadIds); }
   deleteGroupTasks(groupId: string, threadIds: string[]) { return this.trash.deleteGroupTasks(groupId, threadIds); }

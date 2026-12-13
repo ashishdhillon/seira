@@ -51,6 +51,13 @@ export class ThreadTrashStore {
     return (this.cache = ids);
   }
 
+  /** Threads whose interrupted removal still has to delete this upload: their messages are gone, so only the saved names tie the upload to them. */
+  threadsRemovingUpload(name: string): string[] {
+    const out: string[] = [];
+    for (const owner of [...this.host.bots(), ...this.host.groups()]) for (const task of owner.tasks ?? []) if (task.purgeUploads?.includes(name)) out.push(task.threadId);
+    return out;
+  }
+
   /** Every conversation in a Trash, with its owner. */
   threads(): TrashedThread[] {
     const out: TrashedThread[] = [];
