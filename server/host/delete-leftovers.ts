@@ -7,7 +7,7 @@
 // a picture or a routine still names stays; an engine session a remaining conversation still resumes stays. Nothing is
 // reached through a link: every folder between a root and what is removed must be a real folder, and a link found
 // there is removed as a link, never what it points at. Nothing here throws into the delete, which has already happened.
-import { lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, rmSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { baseBotId, isLayerId } from "../audience.ts";
@@ -78,17 +78,20 @@ export interface MemoryLayerRecords {
   forget(layer: string): void;
 }
 
+const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException | null)?.code ?? "");
+
+/** Undefined when nothing is at `path`; a throw when it cannot be read, so a removal never mistakes that for done. */
+function statOf(path: string): Stats | undefined {
+  try { return lstatSync(path); } catch (error) { if (absent(error)) return undefined; throw error; }
+}
+
 function entries(dir: string): string[] {
-  try { return readdirSync(dir); } catch { return []; }
+  try { return readdirSync(dir); } catch (error) { if (absent(error)) return []; throw error; }
 }
 
-function realFolder(path: string): boolean {
-  try { return lstatSync(path).isDirectory(); } catch { return false; }
-}
+const realFolder = (path: string): boolean => statOf(path)?.isDirectory() ?? false;
 
-function exists(path: string): boolean {
-  try { lstatSync(path); return true; } catch { return false; }
-}
+const exists = (path: string): boolean => statOf(path) !== undefined;
 
 /** Whether `path` is inside `root` with every folder between them a real folder. */
 export function plainlyUnder(root: string, path: string): boolean {
@@ -143,20 +146,15 @@ function removeCodexSessions(root: string, sessions: ReadonlySet<string>): numbe
 }
 
 function removePiSession(roots: readonly string[], file: string): number {
-  if (!file.endsWith(".jsonl")) return 0;
-  try { if (!lstatSync(file).isFile()) return 0; } catch { return 0; }
+  if (!file.endsWith(".jsonl") || !statOf(file)?.isFile()) return 0;
   return roots.some((root) => removeUnder(root, file)) ? 1 : 0;
 }
 
 /** The session ids a conversation's event log says its engines started. */
 function loggedSessions(dataDir: string, threadId: string): string[] {
   const file = join(dataDir, "events", `${threadId}.ndjson`);
-  try {
-    const stats = lstatSync(file);
-    if (!stats.isFile() || stats.size > MAX_LOG_BYTES) return [];
-  } catch {
-    return [];
-  }
+  const stats = statOf(file);
+  if (!stats?.isFile() || stats.size > MAX_LOG_BYTES) return [];
   const found: string[] = [];
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line.includes('"session.started"')) continue;
@@ -266,7 +264,7 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
   function memberPictures(): string {
     const people = join(dataDir, "people");
     return entries(people).map((person) => {
-      try { return readFileSync(join(people, person, "profile.json"), "utf8"); } catch { return ""; }
+      try { return readFileSync(join(people, person, "profile.json"), "utf8"); } catch (error) { if (absent(error)) return ""; throw error; }
     }).join("\n");
   }
 
@@ -302,12 +300,15 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
     if (!ids.size && !files.length) return true;
     const folders = deps.engineFolders();
     let complete = true;
-    const reached = (roots: readonly string[]) => roots.filter((root) => !relative(dataDir, resolve(root)).startsWith("..") ? plainlyUnder(dataDir, root) && realFolder(root) : true);
+    const usable = (root: string) => relative(dataDir, resolve(root)).startsWith("..") || (plainlyUnder(dataDir, root) && realFolder(root));
+    const inside = (roots: readonly string[], remove: (root: string) => void) => {
+      for (const root of roots) complete = attempt(`engine sessions in ${root}`, () => { if (usable(root)) remove(root); }) && complete;
+    };
     if (ids.size) {
-      for (const root of reached(folders.claude)) complete = attempt(`engine sessions in ${root}`, () => void removeClaudeSessions(root, ids)) && complete;
-      for (const root of reached(folders.codex)) complete = attempt(`engine sessions in ${root}`, () => void removeCodexSessions(root, ids)) && complete;
+      inside(folders.claude, (root) => void removeClaudeSessions(root, ids));
+      inside(folders.codex, (root) => void removeCodexSessions(root, ids));
     }
-    for (const file of files) complete = attempt(`the engine session ${file}`, () => void removePiSession(reached(folders.pi), file)) && complete;
+    for (const file of files) complete = attempt(`the engine session ${file}`, () => void removePiSession(folders.pi.filter(usable), file)) && complete;
     return complete;
   }
 
@@ -322,10 +323,12 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
     attempt(`checkpoints of ${botId}`, () => void removeUnder(dataDir, join(dataDir, "checkpoints", botId)));
     attempt(`box uploads of ${botId}`, () => void removeUnder(dataDir, join(dataDir, "box-uploads", botId)));
     const live = new Set(deps.store.bots.map((bot) => bot.id));
-    for (const layer of entries(join(dataDir, "workspaces"))) {
-      if (!isLayerId(layer) || baseBotId(layer) !== botId || live.has(layer)) continue;
-      attempt(`the memory layer ${layer}`, () => removeMemoryLayer(dataDir, layer, deps.layers));
-    }
+    attempt(`memory layers of ${botId}`, () => {
+      for (const layer of entries(join(dataDir, "workspaces"))) {
+        if (!isLayerId(layer) || baseBotId(layer) !== botId || live.has(layer)) continue;
+        attempt(`the memory layer ${layer}`, () => removeMemoryLayer(dataDir, layer, deps.layers));
+      }
+    });
   }
 
   function flush(): void {

@@ -864,20 +864,20 @@ export class Store {
     return group;
   }
 
-  private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false) {
+  /** False when a log of the thread is still on disk. */
+  private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false): boolean {
     this.threads.delete(threadId); discardNativeLog(threadId);
     if (!dbAlreadyDeleted) mdb.deleteThread(threadId);
-    for (const file of [
-      messagesFile(threadId),
-      `${messagesFile(threadId)}.imported`,
-      join(EVENTS_DIR, `${threadId}.ndjson`),
-      join(NATIVE_DIR, `${threadId}.ndjson`),
-    ]) {
+    let gone = true;
+    for (const file of [messagesFile(threadId), `${messagesFile(threadId)}.imported`, join(EVENTS_DIR, `${threadId}.ndjson`), join(NATIVE_DIR, `${threadId}.ndjson`)]) {
       try {
         unlinkSync(file);
-      } catch {}
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") { gone = false; console.warn(`[store] a log of thread ${threadId} stayed behind: ${error instanceof Error ? error.message : String(error)}`); }
+      }
     }
     this.emit({ type: "thread.deleted", threadId });
+    return gone;
   }
 
   deleteGroup(id: string): boolean {

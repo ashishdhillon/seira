@@ -23,7 +23,8 @@ export interface ThreadTrashHost {
   threadSessions(threadId: string): string[];
   /** True when every saved upload and session and the thread's box uploads are gone or rightly kept; false when one stays and the removal must run again. */
   removeThreadLeftovers(threadId: string, saved: { uploads: readonly string[]; sessions: readonly string[] }): boolean;
-  deleteThreadRecord(threadId: string, dbAlreadyDeleted: boolean): void;
+  /** False when a log of the thread is still on disk. */
+  deleteThreadRecord(threadId: string, dbAlreadyDeleted: boolean): boolean;
 }
 
 export function taskCountsAsBotUnread(task: { unread?: boolean; routineRunId?: string; trashedAt?: number }): boolean {
@@ -201,8 +202,8 @@ export class ThreadTrashStore {
       }
       host.threadsGoing([threadId]);
       mdb.deleteThreads([threadId]);
-      host.deleteThreadRecord(threadId, true);
-      if (!host.removeThreadLeftovers(threadId, { uploads: task.purgeUploads ?? [], sessions: task.purgeSessions ?? [] })) return false;
+      const logsGone = host.deleteThreadRecord(threadId, true);
+      if (!host.removeThreadLeftovers(threadId, { uploads: task.purgeUploads ?? [], sessions: task.purgeSessions ?? [] }) || !logsGone) return false;
       commit("the thread removal", () => {
         if (bot) bot.tasks = bot.tasks!.filter((t) => t.threadId !== threadId);
         else group!.tasks = group!.tasks!.filter((t) => t.threadId !== threadId);

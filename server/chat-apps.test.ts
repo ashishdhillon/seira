@@ -716,6 +716,22 @@ describe("a live folder page", () => {
     expect(apps.docs.readFile(row("m1").app!.doc, "data.csv")?.toString()).toBe("day,sales\n1,10\n2,25\n");
   });
 
+  it("is found again after a restore while newer live pages are still in the Trash", async () => {
+    const { apps, dash, live, show, row, fake } = liveSetup();
+    await show({ path: "dash", live: true });
+    fake.trashed.add(THREAD);
+    fake.emit({ type: "thread.trashed", threadId: THREAD });
+    expect(await apps.refreshLive()).toBe(0);
+    fake.trashed.add("binned");
+    const stored = [...Array.from({ length: 60 }, (_, i) => ({ threadId: "binned", messageId: `b${i}` })), { threadId: THREAD, messageId: "m1" }];
+    live.mockReturnValue(stored);
+    fake.trashed.delete(THREAD);
+    fake.emit({ type: "thread.restored", threadId: THREAD });
+    writeFileSync(join(dash, "data.csv"), "day,sales\n1,10\n2,25\n");
+    expect(await apps.refreshLive()).toBe(1);
+    expect(row("m1").app).toMatchObject({ live: true, rev: 1 });
+  });
+
   it("reloads in place when a file in its folder changes, and not otherwise", async () => {
     const { apps, dash, live, show, row } = liveSetup();
     await show({ path: "dash", live: true });

@@ -488,8 +488,8 @@ export function createChatApps(deps: {
   maxBytes?: number;
   references?(): string[];
   sweeps?: boolean;
-  /** The live pages already in the store, read once: the server picks them up again after a restart. */
-  liveRows?(limit: number): Array<{ threadId: string; messageId: string }>;
+  /** The live pages already in the store, newest first, read once: the server picks them up again after a restart. */
+  liveRows?(): Array<{ threadId: string; messageId: string }>;
   /** True while the workspace is being backed up or restored: live pages wait, so they don't write mid-snapshot. */
   paused?(): boolean;
   /** The folders the page's bot may read in this conversation now; null once the bot is gone. A live page outside them stops being live. */
@@ -535,6 +535,14 @@ export function createChatApps(deps: {
     // The newest pages are kept: a Map iterates oldest first.
     for (const old of live.keys()) { if (live.size <= LIVE_PAGES_MAX) break; live.delete(old); }
   };
+  const newestShown = (rows: Array<{ threadId: string; messageId: string }>) => {
+    const shown: Array<{ threadId: string; messageId: string }> = [];
+    for (const row of rows) {
+      if (shown.length >= LIVE_PAGES_MAX) break;
+      if (appRow(deps.store, row.threadId, row.messageId)?.app.live) shown.push(row);
+    }
+    return shown;
+  };
   const watchIfLive = (threadId: string, result: AgentCardResult) => {
     if (result.ok && appRow(deps.store, threadId, result.messageId)?.app.live) watch(threadId, result.messageId);
     return result;
@@ -543,7 +551,7 @@ export function createChatApps(deps: {
     if (deps.paused?.()) return 0;
     if (!liveListed) {
       liveListed = true;
-      try { for (const row of [...(deps.liveRows?.(LIVE_PAGES_MAX) ?? [])].reverse()) watch(row.threadId, row.messageId); } catch (error) {
+      try { for (const row of newestShown(deps.liveRows?.() ?? []).reverse()) watch(row.threadId, row.messageId); } catch (error) {
         console.error("chat apps: could not read live pages", error);
       }
     }
