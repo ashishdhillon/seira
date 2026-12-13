@@ -848,4 +848,72 @@ exec /usr/bin/curl "$@"
     box.run(settings);
     expect(existsSync(fed) ? readFileSync(fed, "utf8") : "").toBe(`--dir ${box.deploy}:${feed}\n`);
   });
+
+  it("the app's setup command has a checkout with an earlier runner pull the current one first, and keeps the button's feed and trust", () => {
+    const box = install();
+    const tools = rootTools(box.root);
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    const feed = "https://feed.example.test/stable.json";
+    const service = join(systemd, "seira-update.service");
+    writeFileSync(service, `[Service]\nType=oneshot\nEnvironment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=${feed}\n`);
+    // The checkout and root's folder have the scripts of a release whose runner does not know --keep-settings; the
+    // checkout's upstream has the current ones.
+    const runnerText = readFileSync(RUNNER, "utf8");
+    const earlier = "#!/bin/sh\n# 0.1.140\n";
+    writeFileSync(join(box.deploy, "update.sh"), earlier);
+    writeFileSync(join(box.deploy, "update-runner.sh"), runnerText.replace(/^.*--keep-settings\).*\n/m, ""));
+    for (const name of ["update.sh", "update-runner.sh"]) chmodSync(join(box.deploy, name), 0o755);
+    writeFileSync(join(box.state, "update.sh"), earlier);
+    const git = (cwd: string, ...args: string[]) => {
+      const result = spawnSync("git", ["-c", "user.name=Seira test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", ...args], {
+        cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: box.root, GIT_CONFIG_NOSYSTEM: "1" },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    git(box.deploy, "init", "-q");
+    git(box.deploy, "add", "update.sh", "update-runner.sh", "docker-compose.yml");
+    git(box.deploy, "commit", "-qm", "0.1.140");
+    const upstream = join(box.root, "upstream");
+    git(box.root, "clone", "-q", box.deploy, upstream);
+    const fed = join(box.root, "fed");
+    const recorder = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
+    writeFileSync(join(upstream, "update.sh"), recorder);
+    writeFileSync(join(upstream, "update-runner.sh"), runnerText);
+    git(upstream, "commit", "-qam", "0.1.151");
+    git(box.deploy, "remote", "add", "origin", upstream);
+    git(box.deploy, "fetch", "-q", "origin");
+    git(box.deploy, "branch", "-q", `--set-upstream-to=origin/${git(box.deploy, "rev-parse", "--abbrev-ref", "HEAD")}`);
+    const host = join(box.root, "host");
+    mkdirSync(host);
+    writeFileSync(join(host, "sudo"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    const shell = {
+      PATH: `${host}:${tools.fakes}:${join(box.root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: box.root, FAKE_DOCKER_DIR: box.fake,
+      SEIRA_SBIN_DIR: join(box.root, "sbin"), SEIRA_SYSTEMD_DIR: systemd, SEIRA_UPDATE_STATE_DIR: box.state, SEIRA_UPDATE_POLICY: box.policy,
+    };
+    const setup = () => spawnSync("sh", ["-c", dockerRunnerSetup(box.deploy, "compose", "0.1.151")], { encoding: "utf8", env: shell, timeout: 30_000 });
+
+    // A pull that fails stops the command before the runner changes anything.
+    git(box.deploy, "remote", "set-url", "origin", join(box.root, "gone"));
+    expect(setup().status).not.toBe(0);
+    expect(readFileSync(join(box.state, "update.sh"), "utf8")).toBe(earlier);
+    expect(existsSync(join(box.root, "sbin", "seira-update-runner"))).toBe(false);
+    expect(readFileSync(service, "utf8")).toContain(` SEIRA_STABLE_URL=${feed}\n`);
+
+    git(box.deploy, "remote", "set-url", "origin", upstream);
+    const done = setup();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    for (const copy of [join(box.deploy, "update-runner.sh"), join(box.root, "sbin", "seira-update-runner")]) expect(readFileSync(copy, "utf8"), copy).toBe(runnerText);
+    expect(readFileSync(join(box.state, "update.sh"), "utf8")).toBe(recorder);
+    const unit = readFileSync(service, "utf8");
+    expect(unit).toContain(`Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=${feed}\n`);
+    expect(readFileSync(join(box.state, "trust"), "utf8")).toBe(`dir=${box.deploy}\n`);
+
+    const settings = Object.fromEntries((/^Environment=(.*)$/m.exec(unit)?.[1] ?? "").split(" ").filter((pair) => pair.startsWith("SEIRA_"))
+      .map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
+    writeFileSync(box.request, "8d0c6a4e-0000-4000-8000-000000000000\n");
+    box.run(settings);
+    expect(existsSync(fed) ? readFileSync(fed, "utf8") : "").toBe(`--dir ${box.deploy}:${feed}\n`);
+  });
 });

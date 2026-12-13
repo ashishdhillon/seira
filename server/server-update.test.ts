@@ -142,11 +142,11 @@ describe("the button's state", () => {
     expect(status({ facts: { ...runner, runner: { ...runner.runner!, held: true } } }).mode).toBe("held");
   });
 
-  it("has the installer's folder take update.sh and update-runner.sh of the server's own version before the button, and leaves a checkout's to git pull", () => {
+  it("has the installer's folder take update.sh and update-runner.sh of the server's own version before the button, and has a checkout take them with git pull first", () => {
     expect(dockerRunnerSetup("/opt/seira", "installer", "0.1.150")).toBe(INSTALLER_SETUP);
     const checkout: HostFacts = { ...runner, runner: { ...runner.runner!, layout: "compose", dir: "/srv/Seira/deploy" } };
-    expect(status({ facts: checkout }).setup).toBe("cd /srv/Seira/deploy && sudo ./update-runner.sh --install --keep-settings");
-    expect(status({ facts: { ...checkout, runner: { ...checkout.runner!, ops: false } } })).toMatchObject({ why: "old-runner", setup: "cd /srv/Seira/deploy && sudo ./update-runner.sh --install --keep-settings" });
+    expect(status({ facts: checkout }).setup).toBe("cd /srv/Seira/deploy && git pull && sudo ./update-runner.sh --install --keep-settings");
+    expect(status({ facts: { ...checkout, runner: { ...checkout.runner!, ops: false } } })).toMatchObject({ why: "old-runner", setup: "cd /srv/Seira/deploy && git pull && sudo ./update-runner.sh --install --keep-settings" });
     expect(status({ facts: { ...runner, runner: { ...runner.runner!, ops: false } } })).toMatchObject({ mode: "command", why: "old-runner", command: "cd /opt/seira && sudo ./update.sh", setup: INSTALLER_SETUP });
     for (const version of ["0.1.150-dev", "main", "0.1.150; rm -rf /"]) expect(dockerRunnerSetup("/opt/seira", "installer", version), version).toBe("cd /opt/seira && sudo ./update-runner.sh --install --keep-settings");
   });
