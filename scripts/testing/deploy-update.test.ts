@@ -928,6 +928,46 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
     expect(box.installs()).toHaveLength(2);
   });
 
+  it("keeps the refresh due when the real runner cannot write its status, and a plain run writes it and keeps the data copy", () => {
+    const real = readFileSync(RUNNER, "utf8");
+    const box = installer({ runner: real, button: true, root: true });
+    // The status of a runner from before the probe, which the app reads until --install writes the new one.
+    const status = join(box.runnerState, "status", "runner");
+    const before = `layout=installer\ndir=${box.deploy}\nheld=no\n`;
+    writeFileSync(status, before);
+    writeFileSync(join(box.runnerState, "trust"), `dir=${box.deploy}\n`);
+    // Root's tools without root, and a rename of the runner's status that fails once, after both copies are in place.
+    const systemd = join(box.root, "systemd");
+    mkdirSync(systemd);
+    const once = join(box.root, "status-failed-once");
+    const tools: Record<string, string> = {
+      install: '#!/bin/sh\nargs=""\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift ;; *) args="$args $1" ;; esac; shift; done\n# shellcheck disable=SC2086\nexec /usr/bin/install $args\n',
+      systemctl: "#!/bin/sh\nexit 0\n",
+      mv: `#!/bin/sh\nfor last; do :; done\ncase "$last" in */status/runner) [ -e "${once}" ] || { : > "${once}"; exit 1; } ;; esac\nexec /bin/mv "$@"\n`,
+    };
+    for (const [name, text] of Object.entries(tools)) writeFileSync(join(box.root, "bin", name), text, { mode: 0o755 });
+    const env = { SEIRA_SYSTEMD_DIR: systemd, SEIRA_UPDATE_POLICY: join(box.root, "policy.json") };
+
+    const done = box.run([], { env });
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said.slice(-2)).toEqual([NOW, notTaken(box)]);
+    expect(box.button()).toEqual(box.files);
+    expect(readFileSync(status, "utf8")).toBe(before);
+    expect(readFileSync(join(box.deploy, ".update", "update.log"), "utf8")).toContain(`Could not write ${status}.`);
+    expect(box.due()).toBe("0.1.151\n");
+    const [copy] = box.copies();
+    expect(copy).toBeDefined();
+    const last = box.lastRecord();
+
+    const again = box.run([], { env });
+    expect(again.status, again.stdout + again.stderr).toBe(0);
+    expect(again.said).toEqual([BUTTON, ...AGAIN]);
+    expect(readFileSync(status, "utf8")).toBe(`layout=installer\ndir=${box.deploy}\nheld=no\nrelease=yes\nops=yes\nprobe=yes\n`);
+    expect(box.due()).toBeNull();
+    expect(box.copies()).toEqual([copy]);
+    expect(box.lastRecord()).toBe(last);
+  });
+
   it("sets the button up for the version that runs before it looks at the stable one, which may be older", () => {
     const box = installer({ button: true, root: true });
     const { runner, status, failed } = setupFailsOnce(box);

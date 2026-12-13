@@ -509,7 +509,7 @@ UNIT
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl enable --now "$UNIT.path" >/dev/null 2>&1 || fail "systemd did not switch on $UNIT.path. See: systemctl status $UNIT.path"
   [ "$layout" = installer ] || write_override
-  [ -f "$STATUS/last" ] || write_status last run=0 state=done result=updated at=0 ran=0
+  [ -f "$STATUS/last" ] || write_status last run=0 state=done result=updated at=0 ran=0 || exit 1
   rm -f "$BLOCKED" "$IDLE"
   if [ "$TRUST_OWNER" = yes ]; then
     place "$TRUST" 600 <<TRUST
@@ -518,7 +518,7 @@ TRUST
   else
     rm -f "$TRUST"
   fi
-  write_runner "$layout"
+  write_runner "$layout" || fail "The app cannot see the button until $STATUS/runner is written. Run this again."
   if [ "$RESTART" = yes ]; then
     say "Restarting the server so it sees the button's folders..."
     (cd "$DIR" && docker compose up -d --no-build) >/dev/null || fail "docker compose up -d did not finish. Run it in $DIR."

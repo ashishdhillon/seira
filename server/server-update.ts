@@ -328,13 +328,13 @@ export function serviceRunnerSetup(version: string): string | undefined {
 }
 
 /** The command that installs the button of a Docker install, or sets it up again with the feed and the trust it has. The
- * folder may hold the scripts of an earlier version, whose runner does not know --keep-settings. A checkout first takes
- * the current ones with git pull. The installer's folder first takes update.sh and update-runner.sh of this server's own
- * version, and replaces neither when that runner cannot keep the settings.
+ * folder may hold the scripts of an earlier version, whose runner does not know --keep-settings. A checkout with such a
+ * runner first takes the current ones with git pull. The installer's folder first takes update.sh and update-runner.sh of
+ * this server's own version, and replaces neither when that runner cannot keep the settings.
  * Only a release version X.Y.Z enters the command, because root runs it on the host. */
 export function dockerRunnerSetup(dir: string, layout: HostRunner["layout"], version: string): string {
   const install = "sudo ./update-runner.sh --install --keep-settings";
-  if (layout !== "installer") return `cd ${dir} && git pull && ${install}`;
+  if (layout !== "installer") return `cd ${dir} && (grep -q -- --keep-settings update-runner.sh || git pull) && ${install}`;
   if (!RELEASE_VERSION.test(version)) return `cd ${dir} && ${install}`;
   const at = `https://raw.githubusercontent.com/seira-bot/seira/v${version}/deploy`;
   return `cd ${dir} && sudo curl -fsSLo update.sh.new ${at}/update.sh && sudo curl -fsSLo update-runner.sh.new ${at}/update-runner.sh`

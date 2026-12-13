@@ -849,7 +849,7 @@ exec /usr/bin/curl "$@"
     expect(existsSync(fed) ? readFileSync(fed, "utf8") : "").toBe(`--dir ${box.deploy}:${feed}\n`);
   });
 
-  it("the app's setup command has a checkout with an earlier runner pull the current one first, and keeps the button's feed and trust", () => {
+  it("the app's setup command has a checkout with an earlier runner pull the current one first, sets a current one up again without a pull, and keeps the button's feed and trust", () => {
     const box = install();
     const tools = rootTools(box.root);
     const systemd = join(box.root, "systemd");
@@ -915,5 +915,15 @@ exec /usr/bin/curl "$@"
     writeFileSync(box.request, "8d0c6a4e-0000-4000-8000-000000000000\n");
     box.run(settings);
     expect(existsSync(fed) ? readFileSync(fed, "utf8") : "").toBe(`--dir ${box.deploy}:${feed}\n`);
+
+    // A checkout at a tag, with no upstream: its runner knows --keep-settings, so the command runs it without a pull.
+    git(box.deploy, "checkout", "-q", "--detach");
+    git(box.deploy, "remote", "remove", "origin");
+    rmSync(join(box.root, "sbin", "seira-update-runner"));
+    const repaired = setup();
+    expect(repaired.status, repaired.stdout + repaired.stderr).toBe(0);
+    expect(readFileSync(join(box.root, "sbin", "seira-update-runner"), "utf8")).toBe(runnerText);
+    expect(readFileSync(service, "utf8")).toContain(`Environment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=${feed}\n`);
+    expect(readFileSync(join(box.state, "trust"), "utf8")).toBe(`dir=${box.deploy}\n`);
   });
 });
