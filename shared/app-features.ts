@@ -49,6 +49,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "A deleted thread stays in the Trash for 30 days. Restore brings it back with its messages and files. Delete now removes it for good. Only people can empty it; bots cannot see it.",
   },
   {
+    id: "create-server-at-hetzner",
+    name: "On a new server Seira makes for me at Hetzner",
+    place: "The + button at the end of the places list, then Connect to a server, then Install on my server, then On a new server Seira makes for me at Hetzner (desktop app only)",
+    does: "Creates a server in your Hetzner Cloud project, installs Seira and adds the server to your places. Hetzner bills you for the server.",
+    releaseNotes: ["serverSetupKey"],
+  },
+  {
     id: "thread-keys",
     name: "Thread keys",
     place: "The keyboard shortcuts list (Ctrl or Cmd with /, or ?), under Navigation",
@@ -459,7 +466,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "under the reply that hit an error",
     does: "When Seira hits an error of its own, a draft report waits under the reply. It goes to the Seira team only when the person selects Send report.",
     tools: ["report_bug"],
-    releaseNotes: ["bugReport"],
+    releaseNotes: ["bugReport", "bugReportReadable"],
   },
   {
     id: "ai-import",
@@ -547,6 +554,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "WhatsApp numbers",
     place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
     does: "Lists the linked numbers with their status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename…, Link again and Remove number, which shows Undo for 10 seconds.",
+    releaseNotes: ["whatsappKeepsAssignments"],
   },
   {
     id: "whatsapp-chats",
