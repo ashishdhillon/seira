@@ -735,10 +735,11 @@ button_setting() { sed -n 's/^Environment=//p' "$BUTTON_UNIT" 2>/dev/null | tr '
 
 # SECURITY: root runs both files later. They come only from the tag of the release that now runs, as the installer's
 # do, or from the copy of the repository that root named, and each replaces the old file whole, by a rename, or not at all.
+# After a rollback, the release due is the newer one that ran before it: an older release keeps the newer files.
 take_scripts() { # the release that runs
   local due source name button=no changed=no
   due=$(head -n 1 "$REFRESH" 2>/dev/null) || return 0
-  [ -n "$due" ] && [ "$due" = "$1" ] || return 0
+  [ -n "$due" ] && { [ "$due" = "$1" ] || { is_version "$1" && older_than "$1" "$due"; }; } || return 0
   if grep -qx "dir=$DIR" "$RUNNER_STATE/status/runner" 2>/dev/null; then button=yes; fi
   # Only root can give the button its copies.
   if [ "$button" = yes ] && [ "$(id -u)" != 0 ]; then return 0; fi
@@ -807,6 +808,7 @@ roll_back() { # why, exit code when the old version is back
     compose up -d --no-build >>"$LOG" 2>&1
     rm -f "$JOURNAL" "$LAST"
     say "The copy of the data from before the update ($J_backup) is missing, so the data was left as it is. The server runs $(old_name) again."
+    refresh_scripts "$J_previous_version"
     exit 2
   fi
   # The settings go back with the data, never before it: an old version is not started on data a newer one left.
@@ -825,11 +827,13 @@ roll_back() { # why, exit code when the old version is back
   fi
   if wait_healthy "$J_previous_id"; then back=yes; fi
   rm -f "$JOURNAL" "$LAST"
-  if [ "$back" = no ]; then
+  if [ "$back" = yes ]; then
+    say "Your server runs $(old_name) again, with its data as it was before the update."
+  else
     say "$(old_name) and its data are back, but it did not become healthy either ($WHY). See: $LOGS_HINT"
-    exit 2
+    code=2
   fi
-  say "Your server runs $(old_name) again, with its data as it was before the update."
+  refresh_scripts "$J_previous_version"
   exit "$code"
 }
 

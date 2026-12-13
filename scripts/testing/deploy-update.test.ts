@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -1025,6 +1025,48 @@ describe.skipIf(!posix)("deploy/update.sh in the installer's folder, after an up
       expect(box.due()).toBeNull();
       expect(box.copies()).toEqual([copy]);
       expect(box.lastRecord()).toBe(last);
+    }
+  });
+
+  it("gives the folder and the button one pair again when a rollback follows a refresh stopped between the two files", () => {
+    for (const reachable of [true, false]) {
+      const box = installer({ button: true, root: true });
+      const chmod = join(box.root, "bin", "chmod");
+      writeFileSync(chmod, `#!/bin/sh\ncase "$*" in *update-runner.sh.new*) kill -KILL "$(cat "$PWD/.update/lock/pid")" ;; esac\nexec /bin/chmod "$@"\n`);
+      chmodSync(chmod, 0o755);
+      expect(box.run().signal).toBe("SIGKILL");
+      rmSync(chmod);
+      expect(box.own("update.sh")).toBe(box.files["update.sh"]);
+      expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+      expect(box.due()).toBe("0.1.151\n");
+      writeFileSync(join(box.root, "stable.json"), stableRecord(OLD.version, OLD.refs[1]!));
+      const runner = join(box.source, "deploy", "update-runner.sh");
+      if (!reachable) renameSync(runner, `${runner}.away`);
+
+      const back = box.run(["--rollback", "--yes"]);
+      expect(back.status, back.stdout + back.stderr).toBe(0);
+      expect(box.state().containers.seira.image).toBe(OLD.id);
+      const plain = () => {
+        const done = box.run();
+        expect(done.status, done.stdout + done.stderr).toBe(0);
+        expect(box.state().containers.seira.image).toBe(OLD.id);
+        return done.said;
+      };
+      const UNCHANGED = ["Downloading 0.1.150…", "This server already runs 0.1.150. Nothing to do."];
+      if (reachable) {
+        expect(back.said.slice(-3)).toEqual(["Your server runs 0.1.150 again, with its data as it was before the update.", NOW, BUTTON]);
+      } else {
+        expect(back.said.at(-1)).toBe("update.sh and update-runner.sh stay as they were: those of 0.1.151 could not be downloaded whole. The next ./update.sh tries again.");
+        expect(box.own("update-runner.sh")).toBe(readFileSync(RUNNER, "utf8"));
+        expect(box.due()).toBe("0.1.151\n");
+        renameSync(`${runner}.away`, runner);
+        expect(plain()).toEqual([NOW, BUTTON, ...UNCHANGED]);
+      }
+      expect(box.own("update-runner.sh"), String(reachable)).toBe(box.files["update-runner.sh"]);
+      expect(box.button(), String(reachable)).toEqual(box.files);
+      expect(box.installs()).toHaveLength(1);
+      expect(box.due()).toBeNull();
+      expect(plain()).toEqual(UNCHANGED);
     }
   });
 
