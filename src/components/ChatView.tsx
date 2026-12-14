@@ -821,7 +821,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   // An opened page fills the messages area, between the header and the message box, which stays usable.
   const [pagePane, setPagePane] = useState<HTMLDivElement | null>(null);
   const advanced = useAdvancedMode();
-  const panelLayout = usePanelLayout();
   const phone = useMediaQuery(PHONE_LAYOUT);
   const phoneMenu = phone && !remoteClient;
   const pillHead = !remoteClient, simpleHead = !advanced && pillHead;
@@ -829,16 +828,13 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   useEffect(() => setRenaming(false), [bot.threadId]);
   const renameBot = renameBotWith(bot, dispatch);
   const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess);
-  const modelInComposer = panelLayout && canWrite !== false;
+  const modelInComposer = usePanelLayout() && canWrite !== false && !bot.awaitingThreadSnapshot;
+  const modelPicker = !phone && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} chip={modelInComposer} />;
 
   const computerStarting = computerStartLine(state.computerStart, bot.name); useScreensWhile(Boolean(computerStarting));
   const mascotMotion = state.mascotMotion;
   const [findOpen, setFindOpen] = useState(false);
-  const { replyTo, selectReply, clearReply, consumeReply, restoreReply } = useReplyDraft(
-    bot.threadId,
-    `bot:${bot.id}:${bot.threadId}`,
-    bot.messages,
-  );
+  const { replyTo, selectReply, clearReply, consumeReply, restoreReply } = useReplyDraft(bot.threadId, `bot:${bot.id}:${bot.threadId}`, bot.messages);
   useEffect(() => setFindOpen(false), [bot.threadId]);
   useChatFindRequests(bot.threadId, findOpen, setFindOpen);
   useChatFindShortcut(inForkPanel, state.forkPanelOpen, setFindOpen);
@@ -1069,7 +1065,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               <ChevronRight size={14} aria-hidden="true" className="-ml-2.5 w-0 shrink-0 text-ink-secondary opacity-0 transition-[width,margin,opacity] duration-150 group-hover:ml-0 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:ml-0 group-focus-visible:w-3.5 group-focus-visible:opacity-100" />
             </button>
           )}
-          {!pillHead && <TaskPicker bot={bot} rename={{ active: renaming, onDone: () => setRenaming(false) }} />}{!phone && !modelInComposer && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} />}
+          {!pillHead && <TaskPicker bot={bot} rename={{ active: renaming, onDone: () => setRenaming(false) }} />}{!modelInComposer && modelPicker}
           {!phone && !pillHead && <ChatHeadRole bot={bot} />}<span role="status" className="sr-only" data-chathead-status>{bot.busy ? t("sidebar.preview.working") : ""}</span>{!pillHead && privateChat && <TeamPrivateHeader />}{!pillHead && ownHelper && <TeamOwnHelperHeader />}{!pillHead && sharedChat && team && <TeamSharedHeader team={team} onlyPeopleAdded={bot.onlyPeopleAdded} sharedWith={currentTask?.sharedWith?.name} />}
           {!simpleHead && !bot.busy && bot.waitingForTeammates && <span className="truncate text-[12px] text-ink-secondary" role="status">{t("chat.teammatesWorking")}</span>}
           {(advanced || remoteClient) && awayFromMainThread(profile, showThreads) && (
@@ -1253,6 +1249,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       <Composer
         key={bot.threadId}
         bot={profile}
+        modelPicker={modelInComposer && modelPicker}
         replyTo={replyTo}
         onClearReply={clearReply}
         onConsumeReply={consumeReply}

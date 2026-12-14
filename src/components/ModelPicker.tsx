@@ -2,7 +2,7 @@ import { engineDisplayName } from "@/lib/engine-rail";
 import { modelLabel, modelProvider } from "@/lib/model-label";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, KeyRound, Layers, Loader2, RefreshCw, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, KeyRound, Layers, Loader2, RefreshCw } from "lucide-react";
 import { useStore, currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store"; import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
 import type { EffortLevel } from "../../shared/wire";
 import { filterCustomModels, partitionCustomModels, suggestedModels } from "@/lib/custom-models";
@@ -39,8 +39,7 @@ import { COMPOSER_CHIP } from "./composer-simple";
 import { useAiSwitch } from "@/lib/ai-switch";
 import { usePickerPane } from "@/lib/model-picker-pane";
 import { useModelGroups } from "@/hooks/use-model-groups";
-import { threadsOnOwnModel } from "../../shared/thread-model";
-import { ThreadModelsLine } from "./ThreadModelsLine";
+import { ThreadModelsNotice } from "./ThreadModelsLine";
 import { USAGE_WARN_WIDENS, UsageBars, UsageMenuRows } from "./EngineUsage";
 import { Select } from "./Select";
 import { AiPoolRow, useAiPoolChoice } from "./ModelPickerPool";
@@ -218,7 +217,6 @@ export function ModelPicker({
   threadId?: string;
   className?: string;
   contained?: boolean;
-  /** Panel composer: the active model as a quiet chip in the composer bar. */
   chip?: boolean;
   label?: ReactNode;
   size?: "sm" | "md";
@@ -454,7 +452,6 @@ export function ModelPicker({
   const botModelName = botModelInstance ? `${engineDisplayName(botModelInstance)} · ${modelLabel(botModelInstance, profile.modelSelection.model)}${variantSuffix(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant)}` : profile.modelSelection.model;
   const busyUpdatesBotDefault = Boolean(threadId) && simpleUpdatesBotDefault && (simpleView || scope === "bot")
     && bot.modelSelection.instanceId === profile.modelSelection.instanceId && bot.modelSelection.model === profile.modelSelection.model;
-  const ownModelThreads = threadsOnOwnModel(profile.modelSelection, profile.tasks ?? []).length;
 
   const pickBotModel = () => {
     if (bot.busy) return;
@@ -628,7 +625,7 @@ export function ModelPicker({
       {...triggerProps}
       className={cn(
         chip
-          ? cn(COMPOSER_CHIP, "group disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent")
+          ? cn(COMPOSER_CHIP, "group max-w-full disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent")
           : "group flex items-center gap-1.5 rounded-full py-1 pl-2 pr-2.5 text-[13px] text-ink disabled:cursor-not-allowed",
         !chip && (contained
           ? "hover:bg-ink/[0.06] aria-expanded:bg-ink/[0.08] disabled:opacity-50 disabled:hover:bg-transparent"
@@ -999,7 +996,7 @@ export function ModelPicker({
   );
 
   return (
-    <div ref={rootRef} className={cn(contained ? "w-full" : "relative", className)}>
+    <div ref={rootRef} className={cn(contained ? "w-full" : "relative", chip && "min-w-0 max-w-full", className)}>
       {contained ? (
         <div className="flex items-center justify-between gap-4 [[data-advanced-body]_&]:flex-col [[data-advanced-body]_&]:items-stretch [[data-advanced-body]_&]:gap-3">
           {label}
@@ -1009,15 +1006,8 @@ export function ModelPicker({
         trigger
       )}
       {menu && floating ? createPortal(menu, document.body) : menu}
-      {!contained && changedBotModel && !open && ownModelThreads > 0 && (
-        <div data-thread-models-notice role="status"
-          className={cn("menu-surface absolute z-30 flex w-max max-w-[min(300px,calc(100vw-2rem))] items-center gap-2 py-1.5 pl-3 pr-1.5 text-[13px] leading-[18px]", chip ? "bottom-full left-0 mb-1" : "right-0 top-full mt-1")}>
-          <ThreadModelsLine bot={profile} />
-          <button type="button" aria-label={t("common.close")} onClick={() => setChangedBotModel(false)}
-            className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink">
-            <X size={14} aria-hidden="true" />
-          </button>
-        </div>
+      {!contained && changedBotModel && !open && (
+        <ThreadModelsNotice bot={profile} above={chip} onClose={() => setChangedBotModel(false)} />
       )}
       <ConfirmDialog
         open={pendingSwitch !== null}

@@ -56,8 +56,8 @@ function ownModelThread(threadModel: string, botModel: string, others: Array<[st
 let host: HTMLDivElement;
 let root: Root;
 const parentKey = vi.fn();
-const render = (bot = scout()) => flushSync(() => root.render(createElement("div", { onKeyDown: (event: { key: string }) => parentKey(event.key) },
-  createElement(ModelPicker, { bot, threadId: bot.threadId }))));
+const render = (bot = scout(), inComposer = false) => flushSync(() => root.render(createElement("div", { onKeyDown: (event: { key: string }) => parentKey(event.key) },
+  createElement(ModelPicker, { bot, threadId: bot.threadId, chip: inComposer }))));
 const settle = async () => {
   for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
@@ -236,11 +236,11 @@ describe("choosing a model with the keyboard", () => {
 });
 
 describe("the full picker's search and the rows around it", () => {
-  it("goes from the search to its first result and back, and up to the row above it, so Enter picks what was searched", async () => {
+  it.each([false, true])("selects a search result for the active thread with Enter (composer %s)", async (inComposer) => {
     fixture.advanced = true;
     fixture.instances = [claude(numbered(14))];
-    render(ownModelThread("model-1", "model-0"));
-    await openWith("click");
+    render(ownModelThread("model-1", "model-0"), inComposer);
+    await openWith(inComposer ? "ArrowDown" : "click");
     const search = document.querySelector<HTMLInputElement>("[data-menu-search]")!;
     expect(focused()).toBe(search);
     type(search, "model 5");
