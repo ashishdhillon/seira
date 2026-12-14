@@ -38,6 +38,8 @@ import { antigravityInvalidToolHistory, antigravityLimitFacts, watchAntigravityP
 import { AntigravityAuthController } from "./antigravity-auth.ts";
 import {
   antigravityManagedInstallAvailable,
+  antigravityRuntimeArgs,
+  usesAntigravityCli,
   installAntigravityRuntime,
   resolveAntigravityRuntime,
 } from "./antigravity-runtime.ts";
@@ -130,7 +132,8 @@ const support: AcpSupport = {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
     const checked = checkedRuntimes.get(env);
-    if (checked !== undefined && checked !== antigravityRuntimeIdentity(runtime) && !(await antigravityProfileAuthenticated(profile, runtime))) {
+    const recheck = runtime.source === "cli" || (checked !== undefined && checked !== antigravityRuntimeIdentity(runtime));
+    if (recheck && !(await antigravityProfileAuthenticated(profile, runtime))) {
       throw new Error(support.loginNote);
     }
     launchedVersions.set(instanceId, runtime.version);
@@ -138,7 +141,7 @@ const support: AcpSupport = {
     launchedEnvVersions.set(profile.environment, runtime.version);
     return {
       command: runtime.executablePath,
-      args: process.platform === "linux" ? ["--uid="] : [],
+      args: antigravityRuntimeArgs(runtime),
       env: profile.environment,
       ro: [join(profile.directory, "seira-skills")],
     };
@@ -200,10 +203,11 @@ const support: AcpSupport = {
         state: "available",
         version: runtime.version,
         authenticated: await antigravityProfileAuthenticated(profile, runtime),
-        account: await antigravityAccount(profile.tokenPath),
+        account: runtime.source === "cli" ? undefined : await antigravityAccount(profile.tokenPath),
       };
     } catch (error) {
-      return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
+      const reason = error instanceof Error ? error.message : String(error);
+      return { state: "unavailable", reason, ...(usesAntigravityCli(config.cli) ? { authenticationUnavailableReason: reason } : {}) };
     }
   },
 
@@ -233,13 +237,33 @@ const support: AcpSupport = {
 
 const AcpAntigravityDriver = createAcpDriver(support);
 
+// The CLI uses the host login. Only an explicit sign-in can start OAuth or authorize that login for this instance.
+const cliDriver = createAcpDriver({
+  ...support,
+  get models() { return support.models; },
+  clientInfo: () => antigravityClientInfo(null, false),
+  pickAuthMethod: () => null,
+  classifyError: (error) => antigravitySignInError(error) ? "invalid_credentials" : undefined,
+  authFailure: "fail-request",
+  signInRequest: {
+    stderrLine: (line) => authorizationUrlFromLine(line) !== null,
+    rpcError: antigravitySignInError,
+    required: (instanceId) => noteAntigravitySignInRequired(antigravityTokenPath(instanceId, undefined, true), undefined),
+  },
+  processStarted: (child, instanceId) => runtimeProcesses.track(instanceId, child),
+  promptOutcome: undefined,
+  sessionModelEnv: undefined,
+});
+
 export const AntigravityDriver: ProviderDriver<AcpConfig> = {
   ...AcpAntigravityDriver,
   async create(input: DriverCreateInput<AcpConfig>): Promise<ProviderInstance> {
-    const base = await AcpAntigravityDriver.create(input);
+    const cli = usesAntigravityCli(input.config.cli);
+    const base = await (cli ? cliDriver : AcpAntigravityDriver).create(input);
     scheduleAntigravityTempSweep(input.instanceId);
     scheduleAntigravityTempSweep(VERIFICATION_TEMP_KEY);
-    const tokenPath = antigravityTokenPath(input.instanceId);
+    const tokenPath = antigravityTokenPath(input.instanceId, undefined, cli);
+    const profileDirectory = antigravityProfileDirectory(input.instanceId, undefined, cli);
     // A sign-in confirmed without a token is stored and held by the instance of its account: one this replaces while it
     // still runs, under the same id, leaves none.
     const confirmation = {};
@@ -263,7 +287,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       ...base,
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, profileDirectory)),
       },
       get models() {
         return base.models;
@@ -278,7 +302,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
           ? { ...snapshot, reason: installFailure }
           : snapshot;
       },
-      ...(antigravityManagedInstallAvailable()
+      ...(!cli && antigravityManagedInstallAvailable()
         ? {
             installRuntime: async () => {
               installFailure = undefined;
@@ -292,6 +316,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
           }
         : {}),
       authenticationMethod: "callback-url",
+      localAuthenticationOnly: cli,
       startAuthentication: async () => {
         await signingOut;
         const { runtime, profile } = await runtimeAndProfile();
@@ -319,10 +344,10 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       signOut: async () => {
         auth.cancel();
         await base.adapter.stopAll();
-        await removeAntigravitySignIn(input.instanceId);
+        await removeAntigravitySignIn(input.instanceId, undefined, cli);
         if (!runtimeProcesses.count(input.instanceId)) return;
         signingOut = runtimeProcesses.stopped(input.instanceId)
-          .then(() => removeAntigravitySignIn(input.instanceId))
+          .then(() => removeAntigravitySignIn(input.instanceId, undefined, cli))
           .catch((error) => console.warn(`antigravity: could not finish the sign-out: ${error instanceof Error ? error.message : String(error)}`));
       },
       dispose: async () => {

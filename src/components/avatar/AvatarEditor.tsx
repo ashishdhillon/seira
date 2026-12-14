@@ -13,10 +13,11 @@ import { randomPersonLook } from "../../../shared/person-look";
 import { SeiraAvatar } from "../Avatar";
 import { AvatarImageGenerator } from "../AvatarImageGenerator";
 import { AvatarFraming, AVATAR_FILE_TYPES, OrganizationAvatarIcons, type AvatarPatch, type useAvatarImage } from "../avatar-editing";
+import { MovementPicker } from "./MovementPicker";
 import { MascotAccessoryPicker } from "../MascotAccessoryPicker";
 
 export type AvatarEditorTab = "seira" | "generate" | "upload";
-type Group = "hair" | "face" | "accessories" | "color";
+type Group = "hair" | "face" | "accessories" | "color" | "movement";
 
 const TABS: ReadonlyArray<readonly [AvatarEditorTab, LocaleKey]> = [
   ["seira", "avatarEditor.tabSeira"],
@@ -29,6 +30,7 @@ const GROUPS: ReadonlyArray<readonly [Group, LocaleKey]> = [
   ["face", "botPanel.avatar.face"],
   ["accessories", "botIdentity.accessories"],
   ["color", "botIdentity.color"],
+  ["movement", "avatarEditor.movement"],
 ];
 
 export function AvatarEditor({ bot, activeState, image, variant, nameLabel, onPatch }: {
@@ -159,6 +161,15 @@ export function AvatarEditor({ bot, activeState, image, variant, nameLabel, onPa
                 </div>
               )}
               {group === "accessories" && <MascotAccessoryPicker bot={bot} disabled={busy} compact={compact} onPatch={pick} />}
+              {group === "movement" && (
+                <MovementPicker
+                  key={bot.id}
+                  bot={bot}
+                  showsImage={showsImage}
+                  disabled={busy}
+                  onPatch={onPatch}
+                />
+              )}
               {group === "color" && (
                 <div className="flex flex-wrap justify-center gap-2 px-1 py-1" role="group" aria-label={t("botIdentity.color")}>
                   {SEIRA_COLOR_NAMES.map((color) => (
@@ -181,16 +192,18 @@ export function AvatarEditor({ bot, activeState, image, variant, nameLabel, onPa
                 </div>
               )}
             </div>
-            <button
-              type="button"
-              data-avatar-surprise
-              disabled={busy}
-              onClick={surprise}
-              className="mx-auto mt-3 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-ink-secondary hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
-            >
-              <Shuffle size={13} aria-hidden="true" />
-              {t("avatarEditor.surprise")}
-            </button>
+            {group !== "movement" && (
+              <button
+                type="button"
+                data-avatar-surprise
+                disabled={busy}
+                onClick={surprise}
+                className="mx-auto mt-3 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-ink-secondary hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
+              >
+                <Shuffle size={13} aria-hidden="true" />
+                {t("avatarEditor.surprise")}
+              </button>
+            )}
           </>
         )}
 

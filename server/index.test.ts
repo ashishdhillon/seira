@@ -3929,6 +3929,23 @@ describe("harness HTTP API", () => {
     expect(malformedId.status).toBe(400);
   });
 
+  it("changes only one bot's movement and preserves the saved picture and mascot", async () => {
+    const first = (await api("POST", "/api/bots")).body.bot;
+    const other = (await api("POST", "/api/bots")).body.bot;
+    const url = `/api/bots/${first.id}`;
+    const look = {
+      avatarUrl: await uploadAvatar("image/webp"), avatarCrop: "rounded", avatarZoom: 1.8, avatarFocusX: 0.25, avatarFocusY: 0.75,
+      mascotBody: "bob", mascotAccessories: ["glasses"], mascotExpression: "happy", color: "blue",
+    };
+    expect((await api("PATCH", url, look)).status).toBe(200);
+    expect((await api("PATCH", url, { mascotPersonality: "shy" })).body.bot).toMatchObject({ ...look, mascotPersonality: "shy" });
+    expect((await api("PATCH", url, { mascotPersonality: "unknown", color: "red" })).status).toBe(400);
+    const bots = (await api("GET", "/api/bots")).body.bots;
+    expect(bots.find((b: { id: string }) => b.id === first.id)).toMatchObject({ ...look, mascotPersonality: "shy" });
+    expect(bots.find((b: { id: string }) => b.id === other.id).mascotPersonality).toBeUndefined();
+    expect((await api("PATCH", url, { mascotPersonality: null })).body.bot).toMatchObject({ ...look, mascotPersonality: null });
+  });
+
   it("persists only app-owned bot avatars and supported crop shapes", async () => {
     const created = await api("POST", "/api/bots");
     const bot = created.body.bot;
@@ -9889,6 +9906,7 @@ describe("harness HTTP API", () => {
       const orphanProposal = z.object({ result: z.object({ resultId: z.string() }).passthrough() }).passthrough().parse(await orphanProposalResponse.json());
       orphanRoutineId = orphanProposal.result.resultId;
       expect((await api("DELETE", `/api/bots/${bot.id}/tasks/${orphanThreadId}`)).status).toBe(200);
+      expect((await api("DELETE", `/api/bots/${bot.id}/tasks/${orphanThreadId}/permanent`)).status).toBe(200);
       expect(storedMessageCount(orphanThreadId)).toBe(0);
 
       const orphanRun = await api("POST", `/api/routines/${orphanRoutineId}/run`);

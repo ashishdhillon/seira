@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import cast from "../../../brand/mascot/cast/cast.json";
 import type { SeiraBot } from "../../../brand/mascot/runtime/bot.js";
+import { mascotPersonality } from "../../../shared/bot-avatar";
 import { CAST_CHARACTERS } from "../../../shared/cast-characters";
 import { cn } from "@/lib/cn";
 import { CarvedAvatar } from "../CarvedAvatar";
@@ -46,7 +47,7 @@ function CastPortrait({ id, happy = false, className }: PortraitProps) {
     const preset = cast.find((entry) => entry.id === id)!;
     void previewKit().then(async (kit) => {
       if (cancelled) return;
-      const created = await kit.createBot(element, preset, {
+      const created = await kit.createBot(element, { ...preset, personality: mascotPersonality(preset.personality) }, {
         bases: kit.bases, stickers: kit.stickers, manual: true, reduced: true, seed: 73,
       });
       if (cancelled) { created.destroy(); return; }

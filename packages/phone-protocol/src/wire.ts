@@ -7,8 +7,8 @@ import type { ApprovalMode } from "./approval-mode.ts";
 import type { ToolScope } from "./tool-scope.ts"; import type { ToolGroup } from "./tool-groups.ts";
 import type { CommandAllowlistCandidate } from "./command-allowlist.ts";
 import type { TurnDigest } from "./digest.ts";
-import type { BotAvatarCrop, MascotFaceColor } from "./bot-avatar.ts";
-import type { BotBodyId } from "./bot-body.ts"; import type { MascotAccessoryId } from "./mascot-accessories.ts"; import type { ReplyStyle } from "./reply-style.ts";
+import type { BotAvatarFields } from "./bot-avatar.ts";
+import type { ReplyStyle } from "./reply-style.ts";
 import type { CredentialTargetId, CUSTOM_SECRET_TARGET, SecretDelivery } from "./credential-request.ts"; import type { EmailOutgoingFields } from "./email.ts";
 import type { TeamSetupRequest } from "./team-setup.ts"; import type { DefaultBotFields, HelperIntroField } from "./default-bot.ts"; import type { FolderAccessField, WireFolderAccess, WireFolderGrant } from "./folder-access.ts"; export type { WireFolderAccess, WireFolderGrant }; import type { UiPlaceField } from "./ui-place.ts"; import type { ThemeCardField } from "./theme-card.ts"; import type { MemberInstructionsField } from "./member-instructions.ts"; import type { WhiteboardFrame, WhiteboardMessageFields } from "./whiteboard.ts";
 import type { SuggestedRepliesField } from "./suggested-replies.ts"; import type { TaskSuggestionsField } from "./task-suggestions.ts"; import type { TodoBatchField } from "./todo-batch.ts"; import type { SetupCardFields } from "./setup-card.ts"; import type { TeamSuggestionFields } from "./team-suggestion.ts"; import type { BugReportField } from "./devs-report-status.ts"; import type { AccessRequestCardField, BotAccessFields } from "./bot-access.ts";
@@ -140,10 +140,9 @@ export interface WireTask extends InboxTask {
   shared?: true; sharedWith?: { name: string; byYou?: true };
   /** Team Cloud, where several people write, while it works: whose request runs (they or an Owner or Admin stop it). */ askedBy?: ResolvedSender;
   /** Set by close_thread; absent while the thread is open. */
-  closedBy?: TaskClosedBy;
-  archivedAt?: number;
-  /** Only true is stored; absent means unpinned. */
-  pinned?: boolean;
+  closedBy?: TaskClosedBy; archivedAt?: number;
+  /** Epoch ms when a person moved this conversation to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed conversation out. */ trashedAt?: number;
+  /** Only true is stored; absent means unpinned. */ pinned?: boolean;
   link?: string; linkAuto?: boolean;
   /** Epoch ms of the newest message, or createdAt when the thread has none.
    * Server-derived. Clients must not write it. */
@@ -259,7 +258,7 @@ export const helperModelAllowed = (bot: { helperModel?: unknown }): boolean => b
 
 /** A bot as a client may see it. avatarUrl is always present (null when the
  * bot has none). */
-export interface WireBot extends DefaultBotFields, BotAccessFields, FolderAccessField, MemberInstructionsField {
+export interface WireBot extends DefaultBotFields, BotAvatarFields, BotAccessFields, FolderAccessField, MemberInstructionsField {
   waitingForTeammates?: boolean;
   id: string;
   /** The task selected in the UI; running turns keep their own thread id. */
@@ -282,21 +281,6 @@ export interface WireBot extends DefaultBotFields, BotAccessFields, FolderAccess
   notifications: boolean;
   color: SeiraColor;
   mascotExpression?: SeiraExpression | null;
-  mascotBody?: BotBodyId | null;
-  /** Overrides both eyes and mouth. Absent or null preserves the body's default inks. */
-  mascotFaceColor?: MascotFaceColor | null;
-  mascotAccessories?: MascotAccessoryId[] | null;
-  /** App-owned attachment served as this bot's custom profile image;
-   * always present on the wire, null when the bot has none. */
-  avatarUrl: string | null;
-  /** Mascot, or the crop applied to avatarUrl. */
-  avatarCrop?: BotAvatarCrop;
-  /** Zoom of a custom image. Absent means 1, the unzoomed cover crop. */
-  avatarZoom?: number;
-  /** Horizontal point of the image kept in the crop, 0–1. Absent means center. */
-  avatarFocusX?: number;
-  /** Vertical point of the image kept in the crop, 0–1. Absent means center. */
-  avatarFocusY?: number;
   /** True when any task has unread output. */
   unread: boolean;
   /** The bot's model: every thread without a model of its own runs on it
@@ -622,11 +606,11 @@ export function orderedThreadList<T extends { pinned?: boolean; lastThreadOrderA
 export const isSnoozed = (task: Pick<WireTask, "snoozedUntil">, now = Date.now()): boolean =>
   task.snoozedUntil !== undefined && (task.snoozedUntil === 0 || task.snoozedUntil > now);
 
-type OpenThreadCandidate = Pick<WireTask, "routineRunId" | "archivedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned" | "lastThreadOrderAt" | "createdAt">;
+type OpenThreadCandidate = Pick<WireTask, "routineRunId" | "archivedAt" | "trashedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned" | "lastThreadOrderAt" | "createdAt">;
 
 /** The top row of the bot's thread list, so deleting the open thread never pulls a hidden one into view. */
 export function nextOpenThread<T extends OpenThreadCandidate>(tasks: readonly T[], now = Date.now()): T | undefined {
-  const own = tasks.filter((task) => !task.routineRunId);
+  const own = tasks.filter((task) => !task.routineRunId && task.trashedAt === undefined);
   const open = own.filter((task) => task.archivedAt === undefined);
   const listed = open.filter((task) => task.pinned === true || !(task.closedBy || task.openedBy || isSnoozed(task, now)));
   return [listed, open, own].map((candidates) => orderedThreadList(candidates)[0]).find((task) => task !== undefined);
@@ -820,6 +804,7 @@ export interface GroupTask {
    * the global group turn limit. Direct chats do not use this limit. */
   turnTimeoutMinutes?: number;
   /** Epoch ms when the person archived this thread; absent while it is in the list. */ archivedAt?: number;
+  /** Epoch ms when a person moved this thread to the Trash. Only the Trash list carries it: every other list and frame leaves a trashed thread out. */ trashedAt?: number; /** Server-only mark: epoch ms when the removal of this trashed thread began. Never sent to a client. */ purgingAt?: number; /** Server-only: upload names kept while that removal runs. */ purgeUploads?: string[]; /** Server-only: engine sessions kept while that removal runs. */ purgeSessions?: string[];
   /** A card in this thread waits on the person, with no turn running. */ activity?: "waiting-on-you";
   /** Epoch ms of the newest message, or createdAt when the thread has none. */
   updatedAt?: number;

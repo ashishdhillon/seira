@@ -23,14 +23,14 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
-import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
+import { DATA_DIR, PROVIDER_CREDENTIAL_ENV, stripEnvNames, stripWorkspaceCredentialEnv } from "../config.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 import { ownNode } from "../proxy-paths.ts";
 import type { BoxRelay } from "../bot-box/relay.ts";
 import type { ModelCatalog } from "../contracts.ts";
 import type { ChildProcess } from "node:child_process";
-import type { AntigravityRuntime } from "./antigravity-runtime.ts";
+import { antigravityRuntimeArgs, type AntigravityRuntime } from "./antigravity-runtime.ts";
 import { AntigravitySignOutNotSaved, antigravitySignInSeen, noteAntigravitySignInRequired, forgetAntigravitySignIn, signOutAntigravity, watchAntigravityAccountRuntime, type AntigravitySignInSeen } from "./antigravity-sign-in-ledger.ts";
 export {
   dropAntigravitySignInMemory,
@@ -94,6 +94,7 @@ const REMOVED_ENVIRONMENT_KEYS = new Set([
   "GOOGLE_GENAI_USE_VERTEXAI",
   "GCLOUD_PROJECT",
   "CLOUDSDK_CORE_PROJECT",
+  "AGY_ADC_AUTH",
   "AGY_ACP_CCPA_PROJECT",
   "AGY_ACP_ENABLE_OAUTH",
   "AGY_ACP_DEFAULT_MODEL",
@@ -201,27 +202,29 @@ export function authorizationUrlFromLine(line: string): string | null {
   }
 }
 
-export function antigravityProfileDirectory(instanceId: string, baseDir = DATA_DIR): string {
-  return join(baseDir, "providers", "antigravity", createHash("sha256").update(instanceId).digest("hex"));
+export function antigravityProfileDirectory(instanceId: string, baseDir = DATA_DIR, cli = false): string {
+  const root = join(baseDir, "providers", "antigravity", createHash("sha256").update(instanceId).digest("hex"));
+  return cli ? join(root, "cli") : root;
 }
 
 /** A removed account's Google sign-in goes with its profile, so no refresh token outlives the account. Best effort:
  * the account is already gone from the config, and Windows refuses while a retiring process still holds a file. */
 export async function removeAntigravityProfile(instanceId: string, baseDir = DATA_DIR): Promise<void> {
   forgetAntigravitySignIn(antigravityTokenPath(instanceId, baseDir));
+  forgetAntigravitySignIn(antigravityTokenPath(instanceId, baseDir, true));
   await rm(antigravityProfileDirectory(instanceId, baseDir), { recursive: true, force: true, maxRetries: 4, retryDelay: 250 })
     .catch((error) => {
       console.warn(`antigravity: could not remove a removed account's profile: ${error instanceof Error ? error.message : String(error)}`);
     });
 }
 
-export function antigravityTokenPath(instanceId: string, baseDir = DATA_DIR): string {
-  return join(antigravityProfileDirectory(instanceId, baseDir), "antigravity-acp", "acp_token.json");
+export function antigravityTokenPath(instanceId: string, baseDir = DATA_DIR, cli = false): string {
+  return join(antigravityProfileDirectory(instanceId, baseDir, cli), "antigravity-acp", "acp_token.json");
 }
 
 /** Signing out forgets only this account's stored Google sign-in; its profile stays for the next sign-in. */
-export async function removeAntigravitySignIn(instanceId: string, baseDir = DATA_DIR): Promise<void> {
-  const tokenPath = antigravityTokenPath(instanceId, baseDir);
+export async function removeAntigravitySignIn(instanceId: string, baseDir = DATA_DIR, cli = false): Promise<void> {
+  const tokenPath = antigravityTokenPath(instanceId, baseDir, cli);
   if (!signOutAntigravity(tokenPath)) throw new AntigravitySignOutNotSaved();
 }
 
@@ -253,7 +256,8 @@ export async function prepareAntigravityProfile(input: {
   tempDirectory?: string;
   platform?: NodeJS.Platform;
 }): Promise<AntigravityProfile> {
-  const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir));
+  const cli = input.runtime.source === "cli";
+  const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir, cli));
   const acpDirectory = join(directory, "antigravity-acp");
   await mkdir(acpDirectory, { recursive: true, mode: 0o700 });
   const skillsDirectory = join(directory, "seira-skills");
@@ -264,7 +268,7 @@ export async function prepareAntigravityProfile(input: {
     await chmod(directory, 0o700);
     await chmod(acpDirectory, 0o700);
   }
-  writeFileAtomic(
+  if (!cli) writeFileAtomic(
     join(acpDirectory, "settings.json"),
     `${JSON.stringify({ auth: { type: "oauth-personal" } })}\n`,
     { mode: 0o600 },
@@ -282,12 +286,12 @@ export async function prepareAntigravityProfile(input: {
     if (!REMOVED_ENVIRONMENT_KEYS.has(key.toUpperCase())) environment[key] = value;
   }
   stripWorkspaceCredentialEnv(environment);
+  stripEnvNames(environment, PROVIDER_CREDENTIAL_ENV);
   const caBundle = (input.platform ?? process.platform) === "linux" ? linuxCaBundle(input.baseEnv ?? process.env) : undefined;
   Object.assign(environment, {
     ...(caBundle ? { SSL_CERT_FILE: caBundle } : {}),
     GEMINI_HOME: directory,
-    AGY_ACP_FORCE_FILE_STORAGE: "1",
-    ANTIGRAVITY_HARNESS_PATH: input.runtime.harnessPath,
+    ...(!cli ? { AGY_ACP_FORCE_FILE_STORAGE: "1", ANTIGRAVITY_HARNESS_PATH: input.runtime.harnessPath } : {}),
     BROWSER: browserCommand,
     PYTHONUNBUFFERED: "1",
     ELECTRON_RUN_AS_NODE: "1",
@@ -331,6 +335,7 @@ export class AntigravityAcpClient {
   private readonly onAuthorizationUrl?: (url: string) => void;
   private readonly tempDirectory?: string;
   private readonly runtimeVersion: string | null;
+  private readonly cli: boolean;
   /** On Windows a running executable pins its file and directory: do not rename or delete before this settles. */
   readonly exited: Promise<void>;
 
@@ -344,9 +349,10 @@ export class AntigravityAcpClient {
     this.onAuthorizationUrl = onAuthorizationUrl;
     this.tempDirectory = profile.tempDirectory;
     this.runtimeVersion = runtime.version;
+    this.cli = runtime.source === "cli";
     this.child = spawnCli(
       runtime.executablePath,
-      process.platform === "linux" ? ["--uid="] : [],
+      antigravityRuntimeArgs(runtime),
       { cwd, env: profile.environment, stdio: ["pipe", "pipe", "pipe"], box: { ro: [join(profile.directory, "seira-skills")], ...(relay ? { relay: relay.socketPath } : {}) } },
       "bot",
     );
@@ -501,7 +507,7 @@ export class AntigravityAcpClient {
     };
     const initialized = await this.request("initialize", {
       protocolVersion: 1,
-      clientInfo: antigravityClientInfo(this.runtimeVersion),
+      clientInfo: antigravityClientInfo(this.runtimeVersion, !this.cli && ANTIGRAVITY_EDITOR_CLIENT_NAME),
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     }, Math.min(windowMs, Math.max(0, deadline - Date.now())), expired);
     this.initializationComplete = true;
@@ -692,7 +698,7 @@ export async function probeAntigravityModels(input: {
   const watch = watchAntigravityAccountRuntime(input.profile.tokenPath, client.exited, false);
   try {
     const initialized = await client.initialize(remaining(), deadline);
-    await client.request("authenticate", { methodId: "oauth-personal" }, remaining());
+    if (input.runtime.source !== "cli") await client.request("authenticate", { methodId: "oauth-personal" }, remaining());
     const session = await client.request(
       "session/new",
       { cwd: input.cwd ?? input.profile.directory, mcpServers: [], ...antigravitySessionSetup(initialized) },

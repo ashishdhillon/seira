@@ -58,7 +58,8 @@ function messageText(message: Message) {
 export function createTeamBackup(store: Store, routines: Routine[], name: string, shown: (threadId: string) => boolean = () => true): TeamBackup {
   const warnings: string[] = [];
   const history = (record: BotRecord | GroupRecord): BackupTask[] => {
-    const tasks = record.tasks?.length ? record.tasks : [{ threadId: record.threadId, title: "Conversation", createdAt: record.createdAt }];
+    const live = record.tasks?.filter((task) => task.trashedAt === undefined);
+    const tasks = live?.length ? live : [{ threadId: record.threadId, title: "Conversation", createdAt: record.createdAt }];
     return tasks.filter((task) => shown(task.threadId)).map((task) => ({
       key: task.threadId, title: task.title, createdAt: task.createdAt,
       titleFromFirstMessage: "titleFromFirstMessage" in task && task.titleFromFirstMessage || undefined,
@@ -117,6 +118,7 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
       key: bot.id, name: bot.name, title: bot.title, description: bot.description, soul: bot.soul,
       section: bot.section, color: bot.color,
       mascotExpression: bot.mascotExpression ?? undefined, mascotBody: bot.mascotBody ?? undefined,
+      mascotPersonality: bot.mascotPersonality ?? undefined,
       mascotFaceColor: bot.mascotFaceColor ?? undefined,
       mascotAccessories: bot.mascotAccessories?.length ? bot.mascotAccessories : undefined,
       chiefOfStaff: Boolean(bot.chiefOfStaff), hidden: Boolean(bot.hidden), playbooks: bot.playbooks ?? [],
@@ -191,6 +193,7 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
         color: source.color, mascotExpression: source.mascotExpression,
         mascotBody: botBodyId(source.mascotBody),
         mascotFaceColor: source.mascotFaceColor,
+        mascotPersonality: source.mascotPersonality,
         mascotAccessories: mascotAccessories(source.mascotAccessories),
         modelSelection: selection, section: sectionFor(source.section),
         // who may see the imported team is the importing admin's choice
