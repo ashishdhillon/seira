@@ -1,17 +1,7 @@
-export interface BotCreateRetryRecord {
-  scope: string;
-  at: number;
-}
+import type { BotRecord } from "../store.ts";
 
-export interface RetryableBot {
-  id: string;
-  createRetry?: BotCreateRetryRecord;
-}
+export type RetryableBot = Pick<BotRecord, "id" | "createRetry">;
 
-/**
- * Resolves an active retry record from in-memory cache or persisted bot records
- * so retried POST /api/bots requests survive a server crash and restart.
- */
 export function findReplayedBot<T extends RetryableBot>(
   retryScope: string | null,
   retries: Map<string, { botId: string; at: number }>,

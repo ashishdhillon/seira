@@ -179,7 +179,6 @@ describe("a client that sends a creation again after a lost answer", () => {
     const first = await firstServer.send({ name: "Ada", retryKey: KEY });
     expect(first.status).toBe(201);
 
-    // Simulate a server crash and restart with a fresh Store and route handler reading the same DATA_DIR.
     const restartedServer = fixture();
     const again = await restartedServer.send({ name: "Ada", retryKey: KEY });
     expect(again.status).toBe(200);

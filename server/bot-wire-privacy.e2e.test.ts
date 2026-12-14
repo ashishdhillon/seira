@@ -88,6 +88,27 @@ describe("bot wire privacy against the real server", () => {
   });
   afterEach(async () => { await stop(); });
 
+  it("keeps the creation key private when a client retries after a restart", async () => {
+    const request = { name: "Retry Bot", retryKey: "bot-retry-0000001" };
+    await start(false);
+    const created = await api("POST", "/api/bots", request);
+    expect(created.status).toBe(201);
+    await stop();
+
+    await start(false);
+    const replay = await api("POST", "/api/bots", request);
+    expect(replay.status).toBe(200);
+    expect(replay.body.bot.id).toBe(created.body.bot.id);
+    const listed = await api("GET", "/api/bots?messages=0");
+    expect(listed.status).toBe(200);
+    expect(listed.body.bots.filter((bot: { name: string }) => bot.name === request.name)).toHaveLength(1);
+    for (const response of [created, replay, listed]) {
+      const json = JSON.stringify(response.body);
+      expect(json).not.toContain("createRetry");
+      expect(json).not.toContain(request.retryKey);
+    }
+  });
+
   it("never serializes assignedSkills, flag off or on, even when the record carries assignments", async () => {
     await start(false);
     const created = await api("POST", "/api/bots", { name: "Wire Privacy Bot" });
